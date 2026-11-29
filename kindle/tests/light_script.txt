@@ -1,0 +1,9 @@
+swipe down 636 20
+tap 1213 188
+down 400 350
+move 600 350
+move 900 350
+up
+tap 948 594
+tap 948 594
+swipe up 636 1000

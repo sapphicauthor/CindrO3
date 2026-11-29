@@ -1,0 +1,6 @@
+swipe right 20 900
+tap 636 560
+tap 636 850
+swipe right 20 900
+tap 636 850
+swipe up 636 1680

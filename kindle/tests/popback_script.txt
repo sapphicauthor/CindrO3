@@ -1,0 +1,8 @@
+sleep
+settle
+wait 5000
+wait 5000
+wait 5000
+wake
+swipe up 636 1650
+up

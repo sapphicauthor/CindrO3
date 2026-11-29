@@ -1,0 +1,5 @@
+swipe down 636 20
+tap 322 594
+tap 636 1000
+tap 636 30
+swipe up 636 1000

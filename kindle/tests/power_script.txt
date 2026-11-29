@@ -1,0 +1,17 @@
+tap 636 560
+sleep
+tap 636 850
+wake
+wait 9000
+wake
+tap 636 800
+swipe up 636 1650
+up
+sleep
+wake
+down 636 1640
+move 636 1500
+move 636 1300
+move 636 1150
+up
+up

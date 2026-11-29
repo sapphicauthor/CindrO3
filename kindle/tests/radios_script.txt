@@ -1,0 +1,6 @@
+swipe down 636 20
+tap 322 467
+tap 948 467
+tap 948 467
+tap 322 467
+swipe up 636 1000

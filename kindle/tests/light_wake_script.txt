@@ -1,0 +1,12 @@
+sleep
+wakebright 24
+swipe up 636 1650
+up
+sleep
+wakesensor 3
+swipe up 636 1650
+up
+sleep
+wakesensor 24
+swipe up 636 1650
+up

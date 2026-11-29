@@ -1,0 +1,11 @@
+tap 636 560
+sleep
+wakequiet
+tap 636 850
+swipe up 636 1650
+up
+sleep
+wakequiet
+wait 5000
+swipe up 636 1650
+up

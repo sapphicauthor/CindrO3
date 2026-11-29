@@ -1,0 +1,13 @@
+tap 636 1532
+tap 636 1532
+tap 795 1532
+tap 636 1532
+tap 636 1532
+sleep
+wake
+wait 25000
+wake
+tap 636 1166
+tap 469 1288
+tap 795 1288
+tap 636 1410
