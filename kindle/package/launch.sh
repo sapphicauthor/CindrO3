@@ -2,7 +2,7 @@
 # Started by `;kpm launch cindro3` (KPM runs this from the package folder).
 #
 # The Kindle's own interface has to step aside while CindrO3 owns the screen, and come back
-# afterwards. This follows KOReader's launcher (platform/kindle/koreader.sh) for firmware 5.16+:
+# afterwards (firmware 5.16+):
 #   - disable "pillow" (the status bar and Kindle dialogs) and pause "awesome" (the window manager)
 #   - pause "volumd", so plugging in USB doesn't pull the storage away from under us
 # Everything is undone on exit, even if the app crashes (the trap below). On the way out the Kindle's
@@ -61,7 +61,7 @@ lipc-set-prop com.lab126.pillow disableEnablePillow disable 2>>"$LOG"
 killall -STOP awesome 2>>"$LOG"
 killall -STOP volumd 2>>"$LOG"
 # Firmware 5.17 and newer draws its status bar from a job of its own, which disabling pillow doesn't
-# stop (as KOReader's launcher found): pause it too, and start it again in restore().
+# stop: pause it too, and start it again in restore().
 STATUSBAR_STOPPED=no
 if [ -f /etc/upstart/statusbar.conf ]; then
     stop statusbar >/dev/null 2>&1 && STATUSBAR_STOPPED=yes

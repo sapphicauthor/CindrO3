@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Makes small test books with picture covers, for the carousel (never real books).
 
-    make_cover_books.py OUT_DIR
+    make_cover_books.py OUT_DIR [shapes]
 
 Each cover is a different pattern (written as a PGM, then turned into a JPEG by macOS's sips),
-and each book has three short chapters.
+and each book has three short chapters. With "shapes", the covers have five different shapes instead (SHAPES),
+gray with a black edge all round, so a test can see that none of it is missing.
 """
 import os
 import subprocess
@@ -20,6 +21,15 @@ TITLES = [
     ("Harbour Lights", "A. Novak"),
 ]
 W, H = 600, 900
+SHAPES = [("A Tall Tale", 450, 900), ("Book Shaped", 600, 900), ("Common Ground", 800, 800), ("Drive In", 1000, 750),
+          ("Every Horizon", 1500, 500)]
+EDGE = 0.08  # of the cover's shorter side
+
+
+def framed_pixels(w, h):
+    e = int(min(w, h) * EDGE)
+    side = b"\0" * w
+    return side * e + (b"\0" * e + b"\xb0" * (w - 2 * e) + b"\0" * e) * (h - 2 * e) + side * e
 
 
 def cover_pixels(n):
@@ -57,11 +67,11 @@ def chapter(title, n):
             f"<title>{title}</title></head><body><h1>Chapter {n}</h1>{paras}</body></html>")
 
 
-def make(out_dir, n, title, author, tmp):
+def make(out_dir, n, title, author, tmp, size=(W, H), pixels=None):
     pgm = os.path.join(tmp, f"cover{n}.pgm")
     jpg = os.path.join(tmp, f"cover{n}.jpg")
     with open(pgm, "wb") as f:
-        f.write(b"P5\n%d %d\n255\n" % (W, H) + cover_pixels(n))
+        f.write(b"P5\n%d %d\n255\n" % size + (pixels or cover_pixels(n)))
     subprocess.run(["sips", "-s", "format", "jpeg", pgm, "--out", jpg], check=True, capture_output=True)
     cover = open(jpg, "rb").read()
     path = os.path.join(out_dir, title.replace(" ", "_") + ".epub")
@@ -95,8 +105,12 @@ def main():
     out_dir = sys.argv[1]
     tmp = os.path.join(out_dir, ".covers-tmp")
     os.makedirs(tmp, exist_ok=True)
-    for n, (title, author) in enumerate(TITLES):
-        make(out_dir, n, title, author, tmp)
+    if sys.argv[2:] == ["shapes"]:
+        for n, (title, w, h) in enumerate(SHAPES):
+            make(out_dir, n, title, "S. Lindqvist", tmp, (w, h), framed_pixels(w, h))
+    else:
+        for n, (title, author) in enumerate(TITLES):
+            make(out_dir, n, title, author, tmp)
     for f in os.listdir(tmp):
         os.remove(os.path.join(tmp, f))
     os.rmdir(tmp)

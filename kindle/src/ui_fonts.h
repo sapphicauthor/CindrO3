@@ -196,9 +196,13 @@ class UiFonts {
     return scales[clampSize(i)];
   }
   static int clampSize(int i) { return i < 0 ? 0 : i >= kTextSizeCount ? kTextSizeCount - 1 : i; }
-  static double& textScale() {  // the size in use (fonts are installed at it)
+  static double& textScale() {  // the scale in use (fonts are installed at it)
     static double scale = 2.0;
     return scale;
+  }
+  static int& textSize() {  // the size chosen; set it, then install the font again
+    static int size = kDefaultTextSize;
+    return size;
   }
 
   static uint16_t px(double designPx) {
@@ -211,11 +215,7 @@ class UiFonts {
   // titles, like any family you pick. (Ubuntu and Noto Sans, AvesO3's fonts, are still bundled and
   // in the font list.)
   bool installDefault(freeink::ui::DisplayTarget& target, const std::string& dir) {
-    bool ok = true;
-    ok &= slot(target, small_, dir + "/PixelifySans-Regular.ttf", freeink::ui::FONT_SLOT_SMALL, kSmallPx);
-    ok &= slot(target, body_, dir + "/PixelifySans-Regular.ttf", freeink::ui::FONT_SLOT_BODY, kBodyPx);
-    ok &= slot(target, title_, dir + "/PixelifySans-Bold.ttf", freeink::ui::FONT_SLOT_TITLE, kTitlePx);
-    return ok;
+    return installAtSize(target, dir + "/PixelifySans-Regular.ttf", dir + "/PixelifySans-Bold.ttf");
   }
 
   // A family from the Kindle's fonts: regular for body and small text, bold for titles.
@@ -223,11 +223,7 @@ class UiFonts {
     const FontFace* regular = family.regular();
     const FontFace* bold = family.bold();
     if (!regular) return false;
-    bool ok = true;
-    ok &= slot(target, small_, regular->path, freeink::ui::FONT_SLOT_SMALL, kSmallPx);
-    ok &= slot(target, body_, regular->path, freeink::ui::FONT_SLOT_BODY, kBodyPx);
-    ok &= slot(target, title_, bold ? bold->path : regular->path, freeink::ui::FONT_SLOT_TITLE, kTitlePx);
-    return ok;
+    return installAtSize(target, regular->path, bold ? bold->path : regular->path);
   }
 
   // The small interface font at its plain (not doubled) size, through `slot`: the reader's status
@@ -267,6 +263,33 @@ class UiFonts {
   }
 
  private:
+  // The three interface slots at the chosen text size, or as near it as this screen's width has room
+  // for: a wide font (Open Dyslexic) at the largest size would cut off the names of settings on the
+  // narrower Kindles. CindrO3's own font never needs it.
+  static constexpr const char* kSample = "Interface Text Size, Bluetooth: Off";
+  static constexpr double kSampleRoom = 1.14;  // of the screen's width: just over what CindrO3's own font takes
+  bool installAtSize(freeink::ui::DisplayTarget& target, const std::string& regular, const std::string& bold) {
+    const double before = textScale();
+    const auto install = [&] {
+      bool ok = slot(target, small_, regular, freeink::ui::FONT_SLOT_SMALL, kSmallPx);
+      ok &= slot(target, body_, regular, freeink::ui::FONT_SLOT_BODY, kBodyPx);
+      ok &= slot(target, title_, bold, freeink::ui::FONT_SLOT_TITLE, kTitlePx);
+      return ok;
+    };
+    textScale() = textScaleFor(textSize());
+    if (!install()) {
+      textScale() = before;
+      return false;
+    }
+    freeink::ui::TextStyle style;
+    style.font = freeink::ui::FONT_SLOT_BODY;
+    const double room = std::min(target.logicalWidth(), target.logicalHeight()) * kSampleRoom;
+    const int width = target.measureText(style.font, kSample, style).width;
+    if (width <= room) return true;
+    textScale() *= room / width;
+    return install();
+  }
+
   static constexpr size_t kPreviewCache = 32;  // more than one page of the Fonts list
 
   static bool slot(freeink::ui::DisplayTarget& target, std::unique_ptr<LoadedFont>& holder, const std::string& path,

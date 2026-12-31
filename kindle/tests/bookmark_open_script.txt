@@ -9,5 +9,5 @@ tap 100 900
 tap 636 850
 tap 1100 1629
 tap 300 1521
-tap 200 1188
+press Bookmarks
 tap 300 288

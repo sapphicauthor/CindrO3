@@ -27,14 +27,15 @@ with macOS's `sips`).
   (Tested with FBInk commit `ded92fa`, 2026-11-11.)
 
 Everything else is in `third_party/`: the FreeInk SDK's UI, font and book libraries
-(`third_party/freeink-sdk`, MIT, with CindrO3's one change already made:
-`LayoutParams::skipBlankParagraphs`), a QR code maker and `stb_truetype.h`. To build against another
+(`third_party/freeink-sdk`, MIT, with CindrO3's four small changes already made, each marked
+"CindrO3" in the source), a QR code maker and `stb_truetype.h`. To build against another
 copy of the SDK, set `FREEINK_SDK`.
 
 ## Building and testing
 
 ```sh
 ./build.sh test      # unit tests, then scripted runs in a simulator on the Mac (frames in out/*.pgm)
+./build.sh models    # only the check that every screen fits every Kindle (part of `test`; about 30 s)
 ./build.sh kindle    # out/cindro3, the app for the Kindle
 ./build.sh package   # out/cindro3_<version>_kindlehf.kpkg, the KPM package
 ./build.sh install   # the package, copied to a Kindle over USB in one connection
@@ -42,7 +43,8 @@ copy of the SDK, set `FREEINK_SDK`.
 ```
 
 The simulator runs the real app on the Mac: scripts in `tests/*_script.txt` tap, swipe, sleep and
-wake it, and the tests check its log and the frames it draws. View a frame with
+wake it, and the tests check its log and the frames it draws. A script can press a button by its words
+(`press Settings`), so it works on any screen. View a frame with
 `python3 -I ../tools/pgm2png.py out/NAME.pgm frame.png`. To see another Kindle's screen, put
 `CINDRO3_SCREEN=600x800@167` (width x height @ dpi) in front of `out/cindro3-host --host ...`.
 The test books and fics are all generated: none are real. The font checks need AvesO3's font sources:
@@ -77,6 +79,8 @@ the screen awake and other USB apps (like Send to Kindle) closed.
 | `src/icons.h`, `src/outline.h`, `src/gencover.h` | pixel-art icons, drawing over pictures, generated covers |
 | `src/ui_fonts.h`, `src/font_library.h`, `src/scale.h` | interface fonts, every font on the Kindle, sizing by the screen's dpi |
 | `src/panel_kindle.cpp`, `src/panel_file.cpp` | the screen: FBInk on the Kindle, picture files on the Mac |
+| `src/hardware.h` | what each Kindle has (lights, Bluetooth) and any rows of its screen hidden under the frame |
+| `src/layout_check.h`, `tests/check_models.py` | simulator only: checks that every screen fits every Kindle |
 | `package/` | the KPM package: `manifest.json`, `launch.sh` (steps the Kindle's interface aside and back), `install.sh`, `uninstall.sh`, and the library shortcut `CindrO3.sh` |
 
 Everything the app remembers lives in `/mnt/us/cindro3/` on the Kindle (never in the app's folder),

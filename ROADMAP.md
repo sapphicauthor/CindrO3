@@ -8,7 +8,7 @@ What's planned, in priority order, and which Kindles CindrO3 is built for. What'
 Everything AvesO3 and CrossPoint have that CindrO3 doesn't yet, in priority order (**function
 first, then privacy, then looks**), following AvesO3 (then CrossPoint) for how each thing works, and
 never overriding what the Kindle itself already does. Done items are listed in
-[`CHANGELOG.md`](CHANGELOG.md). (Updated 2026-12-31, for 0.32.3.)
+[`CHANGELOG.md`](CHANGELOG.md). (Updated 2026-12-31, for 0.32.9.)
 
 ### Priority 1: reading and the AO3 Library, every day
 
@@ -26,8 +26,8 @@ about the rest, and why each item matters, is in [`docs/DEVICES.md`](docs/DEVICE
   since 0.32.1 should show where it stops, so what's needed is `cindro3.log` from any Paperwhite 5 with
   the current version (the first reporter may not be reachable).
 - **Kindles with Special Offers (lock-screen ads):** the Kindle draws its ad screen at sleep, which
-  needs the window manager CindrO3 pauses. KOReader resumes it during sleep there; check whether
-  waking works on such a Kindle, and do the same if not.
+  needs the window manager CindrO3 pauses. Check whether waking works on such a Kindle; if not,
+  resume the window manager during sleep and pause it again on waking.
 - **A soft-float build** (`kindlepw2`, glibc 2.12, Cortex-A9) for firmware older than 5.16.3:
   Paperwhite 2 and 3, Kindle 2014 and 2016, Voyage, Oasis 1 and 2, and newer Kindles kept on old
   firmware. Zig can build it; the launcher would pick the right program. The pane already hides what
@@ -114,8 +114,9 @@ to the Kindle.
 CindrO3 scales from the screen's own size and dpi, so it is built to work on any Kindle on firmware
 5.16.3 or newer (the hard-float "kindlehf" software: the 2018 Paperwhite and every model since),
 black-and-white or colour. **The creator only has a Paperwhite (2024) to test on:** everything else
-here is worked out from research, automated checks and the simulator. Full hardware notes, including
-older models, are in [`docs/DEVICES.md`](docs/DEVICES.md).
+here is worked out from research, automated checks and the simulator, where every screen of the app is
+checked at every size below (since 0.32.7). Full hardware notes, including older models, are in
+[`docs/DEVICES.md`](docs/DEVICES.md).
 
 | Model | Screen | Status |
 | --- | --- | --- |
@@ -125,8 +126,9 @@ older models, are in [`docs/DEVICES.md`](docs/DEVICES.md).
 | Kindle (2019) | 6", 600 x 800, 167 dpi | Should work since 0.32.1 (Cortex-A9 and its touch panel); no Warmth slider since 0.32.2; untested |
 | Kindle (2022), Kindle (2024) | 6", 1072 x 1448, 300 dpi | Should work; no Warmth slider since 0.32.2; untested |
 | Oasis 3 (2019) | 7", 1264 x 1680, 300 dpi | Should work by touch (the page-turn buttons aren't used); untested |
-| Scribe (2022), Scribe 2 (2024), Scribe 3 (2025) | 10.2" to 11", 300 dpi | Should work; untested (1860 x 2480 runs in the simulator) |
-| Colorsoft (2024), Colorsoft 2 (2026), Scribe Colorsoft (2025) | text 300 dpi, colour 150 dpi | Should work, in black and white for now; untested |
+| Scribe (2022), Scribe 2 (2024) | 10.2", 1860 x 2480, 300 dpi | Should work; untested |
+| Scribe 3 (2025), Scribe Colorsoft (2025) | 11", 1980 x 2640 (not confirmed), 300 dpi | Should work, in black and white for now; untested |
+| Colorsoft (2024), Colorsoft 2 (2026) | 7", the Paperwhite (2024)'s size (assumed); text 300 dpi, colour 150 dpi | Should work, in black and white for now; untested |
 
 **Not supported:** Paperwhite 1 to 3, the Kindle (2016) and older, Voyage, Oasis 1 and 2. Their firmware
 stops before 5.16.3 (see "A soft-float build" above).

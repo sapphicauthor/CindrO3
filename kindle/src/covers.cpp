@@ -5,6 +5,7 @@
 #include <epub/ImageProbe.h>
 #include <render/ImageRenderer.h>
 
+#include <dirent.h>
 #include <sys/stat.h>
 
 #include <algorithm>
@@ -44,6 +45,37 @@ bool takeRow(void* user, uint16_t y, const uint8_t* gray, uint16_t width) {
   Cover& c = *static_cast<RowSink*>(user)->cover;
   if (y < c.height) std::memcpy(&c.gray[static_cast<size_t>(y) * c.width], gray, std::min(width, c.width));
   return true;
+}
+
+// Copies `from` into `out` at w x h (its own size or bigger), each pixel blended from the four nearest,
+// so a small cover looks soft rather than blocky.
+void enlarge(const Cover& from, uint16_t w, uint16_t h, Cover* out) {
+  out->width = w;
+  out->height = h;
+  if (from.width == w && from.height == h) {
+    out->gray = from.gray;
+    return;
+  }
+  out->gray.resize(static_cast<size_t>(w) * h);
+  const auto place = [](int at, int size, int fromSize, int* i, int* part) {  // 1/256ths of a pixel
+    const int v = std::max(0, static_cast<int>((2LL * at + 1) * fromSize * 128 / size) - 128);
+    *i = std::min(v >> 8, fromSize - 1);
+    *part = v & 255;
+  };
+  std::vector<int> xi(w), xp(w);
+  for (int x = 0; x < w; ++x) place(x, w, from.width, &xi[static_cast<size_t>(x)], &xp[static_cast<size_t>(x)]);
+  for (int y = 0; y < h; ++y) {
+    int yi = 0, yp = 0;
+    place(y, h, from.height, &yi, &yp);
+    const uint8_t* a = &from.gray[static_cast<size_t>(yi) * from.width];
+    const uint8_t* b = &from.gray[static_cast<size_t>(std::min(yi + 1, from.height - 1)) * from.width];
+    uint8_t* to = &out->gray[static_cast<size_t>(y) * w];
+    for (int x = 0; x < w; ++x) {
+      const int l = xi[static_cast<size_t>(x)], r = std::min(l + 1, from.width - 1), p = xp[static_cast<size_t>(x)];
+      const int top = a[l] * (256 - p) + a[r] * p, bottom = b[l] * (256 - p) + b[r] * p;
+      to[x] = static_cast<uint8_t>((top * (256 - yp) + bottom * yp + 32768) >> 16);
+    }
+  }
 }
 
 bool readPgm(const std::string& path, Cover* out) {
@@ -99,7 +131,7 @@ bool loadCover(const std::string& bookPath, const std::string& dataDir, uint16_t
   out->title = meta.get("title");
   out->author = meta.get("author");
   char name[64];
-  std::snprintf(name, sizeof(name), "/cover-%dx%d.pgm", maxWidth, height);
+  std::snprintf(name, sizeof(name), "/art-%dx%d.pgm", maxWidth, height);
   if (readPgm(folder + name, out)) return true;
   if (meta.get("no_cover") == "1") return false;  // looked before: there isn't one
 
@@ -142,18 +174,32 @@ bool loadCover(const std::string& bookPath, const std::string& dataDir, uint16_t
     meta.save(info);
     return false;
   }
+  // Before 0.32.7 a cover smaller than the space only filled its corner, and was kept like that
+  // (cover-WxH.pgm): those go.
+  if (DIR* dir = opendir(folder.c_str())) {
+    std::vector<std::string> old;
+    while (const dirent* f = readdir(dir))
+      if (std::strncmp(f->d_name, "cover-", 6) == 0 && fileExtension(f->d_name) == "pgm") old.push_back(f->d_name);
+    closedir(dir);
+    for (const std::string& f : old) std::remove((folder + "/" + f).c_str());
+  }
   // Fit the shape inside maxWidth x height.
   uint32_t w = static_cast<uint32_t>(image.width) * height / image.height, h = height;
   if (w > maxWidth) {
     w = maxWidth;
     h = static_cast<uint32_t>(image.height) * maxWidth / image.width;
   }
-  out->width = static_cast<uint16_t>(w ? w : 1);
-  out->height = static_cast<uint16_t>(h ? h : 1);
-  out->gray.assign(static_cast<size_t>(out->width) * out->height, 255);
+  w = w ? w : 1;
+  h = h ? h : 1;
+  // The book engine shrinks a picture but can't enlarge one, so it draws a small cover at its own size
+  // and enlarge() does the rest.
+  Cover drawnAt;
+  drawnAt.width = static_cast<uint16_t>(std::min<uint32_t>(w, image.width));
+  drawnAt.height = static_cast<uint16_t>(std::min<uint32_t>(h, image.height));
+  drawnAt.gray.assign(static_cast<size_t>(drawnAt.width) * drawnAt.height, 255);
   OneEntryZip zip(entry);
-  fb::PageImage placed{"cover", 0, 0, out->width, out->height};
-  RowSink sink{out};
+  fb::PageImage placed{"cover", 0, 0, drawnAt.width, drawnAt.height};
+  RowSink sink{&drawnAt};
   scratch.reset();
   const fb::BookStatus drawn = fb::ImageRenderer::render(source, zip, placed, scratch, takeRow, &sink);
   if (drawn != fb::BookStatus::Ok) {
@@ -168,13 +214,17 @@ bool loadCover(const std::string& bookPath, const std::string& dataDir, uint16_t
     }
     return false;
   }
+  enlarge(drawnAt, static_cast<uint16_t>(w), static_cast<uint16_t>(h), out);
   writePgm(folder + name, *out);
   makeFolders(dataDir + "/books");
   meta.save(info);
   return true;
 }
 
-void drawGray(uint8_t* buffer, int bufferWidth, int bufferHeight, int rowBytes, const Cover& cover, int x, int y) {
+void drawGray(uint8_t* buffer, int bufferWidth, int bufferHeight, int rowBytes, const Cover& cover, int x, int y, int left,
+              int right) {
+  left = std::max(left, 0);
+  right = std::min(right, bufferWidth);
   // 4 x 4 ordered (Bayer) dither: even grays become a fine, steady pattern on e-ink.
   static const uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
   for (int row = 0; row < cover.height; ++row) {
@@ -184,7 +234,7 @@ void drawGray(uint8_t* buffer, int bufferWidth, int bufferHeight, int rowBytes, 
     const uint8_t* gray = &cover.gray[static_cast<size_t>(row) * cover.width];
     for (int col = 0; col < cover.width; ++col) {
       const int sx = x + col;
-      if (sx < 0 || sx >= bufferWidth) continue;
+      if (sx < left || sx >= right) continue;
       // Thresholds 8, 24 .. 248: pure white (255) is always white and pure black (0) always black.
       const bool white = gray[col] > bayer[sy & 3][sx & 3] * 16 + 8;
       const uint8_t bit = static_cast<uint8_t>(0x80 >> (sx & 7));

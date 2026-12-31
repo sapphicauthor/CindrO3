@@ -3,4 +3,4 @@ tap 1213 188
 tap 948 594
 tap 322 594
 swipe up 636 1000
-tap 200 1288
+press Settings

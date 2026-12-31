@@ -13,6 +13,10 @@
 // Names with spaces go in "double quotes".
 //   put  local_file     /remote/file    upload (replaces an existing file)
 //   putdir local_dir    /remote/folder  upload a folder recursively (creates folders, replaces files)
+//   unputdir local_dir  /remote/folder  take back a putdir: delete the files local_dir has (and
+//                                       their .sdr folders) from the folder, then the folder itself if
+//                                       that leaves it empty. Anything else in it stays, and is only
+//                                       counted, never named: what's on the Kindle is private.
 //   mkdir /remote/folder                create a folder (and its parents)
 //
 // Lines starting with # are comments. Stops at the first failed command.
@@ -156,6 +160,84 @@ static int cmd_putdir(const char *local, const char *remote) {
   return ret;
 }
 
+static void free_list(LIBMTP_file_t *list) {
+  while (list) {
+    LIBMTP_file_t *next = list->next;
+    LIBMTP_destroy_file_t(list);
+    list = next;
+  }
+}
+
+// Deletes a file, or a folder and everything in it.
+static int remove_item(uint32_t id, int is_folder) {
+  int ret = 0;
+  if (is_folder) {
+    LIBMTP_file_t *list = LIBMTP_Get_Files_And_Folders(dev, storage, id);
+    for (LIBMTP_file_t *f = list; f && !ret; f = f->next)
+      ret = remove_item(f->item_id, f->filetype == LIBMTP_FILETYPE_FOLDER);
+    free_list(list);
+  }
+  if (!ret && LIBMTP_Delete_Object(dev, id) != 0) {
+    LIBMTP_Dump_Errorstack(dev);
+    LIBMTP_Clear_Errorstack(dev);
+    ret = 1;
+  }
+  return ret;
+}
+
+// Whether the Kindle's `name` is the .sdr folder it keeps beside the local file `book` ("Book.sdr" or
+// "Book.epub.sdr" for "Book.epub").
+static int is_sidecar(const char *name, const char *book) {
+  const size_t n = strlen(name), full = strlen(book);
+  const char *dot = strrchr(book, '.');
+  const size_t stem = dot ? (size_t)(dot - book) : full;
+  if (n < 5 || strcmp(name + n - 4, ".sdr") != 0) return 0;
+  return (n - 4 == stem || n - 4 == full) && strncmp(name, book, n - 4) == 0;
+}
+
+static int cmd_unputdir(const char *local, const char *remote) {
+  uint32_t id = walk(remote, 0);
+  if (!id) return printf("not on the Kindle: %s\n", remote), 0;
+  if (id == LIBMTP_FILES_AND_FOLDERS_ROOT) return fprintf(stderr, "not from the top folder\n"), 1;
+  int ret = 0, removed = 0, others = 0;
+  LIBMTP_Clear_Errorstack(dev);
+  LIBMTP_file_t *list = LIBMTP_Get_Files_And_Folders(dev, storage, id);
+  if (LIBMTP_Get_Errorstack(dev)) {  // a list that failed isn't an empty folder
+    LIBMTP_Dump_Errorstack(dev);
+    LIBMTP_Clear_Errorstack(dev);
+    free_list(list);
+    return fprintf(stderr, "could not list %s\n", remote), 1;
+  }
+  for (LIBMTP_file_t *f = list; f && !ret; f = f->next) {
+    const int is_folder = f->filetype == LIBMTP_FILETYPE_FOLDER;
+    int ours = 0;
+    DIR *d = opendir(local);
+    if (!d) {
+      free_list(list);
+      return fprintf(stderr, "no local folder %s\n", local), 1;
+    }
+    struct dirent *e;
+    while (f->filename && !ours && (e = readdir(d))) {
+      if (e->d_name[0] == '.' || e->d_type == DT_DIR) continue;  // files only: folders stay
+      ours = is_folder ? is_sidecar(f->filename, e->d_name) : strcmp(f->filename, e->d_name) == 0;
+    }
+    closedir(d);
+    if (!ours) {
+      ++others;
+      continue;
+    }
+    ret = remove_item(f->item_id, is_folder);
+    if (!ret && !is_folder) ++removed;
+  }
+  free_list(list);
+  if (!ret && !others) ret = remove_item(id, 0);
+  printf("removed %d files from %s; ", removed, remote);
+  if (ret) printf("then stopped at an error\n");
+  else if (others) printf("%d other items are still there\n", others);
+  else printf("the folder is gone too\n");
+  return ret;
+}
+
 // Copies a whole folder (and the folders inside it) from the Kindle to the Mac.
 static int cmd_getdir(const char *remote, const char *local) {
   uint32_t id = walk(remote, 0);
@@ -242,6 +324,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(cmd, "put")) ret = cmd_put(a, b);
     else if (!strcmp(cmd, "putdir")) ret = cmd_putdir(a, b);
     else if (!strcmp(cmd, "getdir")) ret = cmd_getdir(a, b);
+    else if (!strcmp(cmd, "unputdir")) ret = cmd_unputdir(a, b);
     else if (!strcmp(cmd, "mkdir")) ret = walk(a, 1) ? 0 : 1;
     else fprintf(stderr, "unknown command %s\n", cmd), ret = 1;
   }

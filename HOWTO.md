@@ -117,16 +117,18 @@ CindrO3 reads the EPUB and TXT files on your Kindle: anything you download from 
   - **Other books are listed too,** in the same order: EPUBs that aren't AO3 downloads and TXT files
     show their cover (or their file type in a box), title, author, chapters and words.
   - **Tap** a fic to read it (an unread fic becomes **Reading**). Swipe up or down
-    to scroll: the further you swipe, the further it goes, and a fic cut off at the bottom comes to
-    the top. It loops, so swiping on from the end brings you back to the start, and the other way
-    round.
+    to scroll four fics at a time (fewer when four don't fit on the screen, so you never miss one).
+    It loops, so swiping on from the end brings you back to the start, and the other way round.
   - **Long-press** a fic for its menu: **Mark as Favorite**, **Mark for Later**, **Show AO3 Page
     QR** (scan it with your phone to open the fic on AO3), **Show Series**, **Book Status** (Unread,
     Reading, Finished, Waiting for Chapter, New Chapter Available), **Reindex Book**, and **Delete**.
     Opened from the Dashboard, a book in Recents also has **Remove from Recents**: it leaves Recents
     and Home (unless pinned) until you read it again; the book itself stays.
   - **The menu:** tap **▲ Menu** or swipe up from the bottom edge for **Sort**, **Sort & Filter**,
-    **Index New Books**, **Browse All Files** and **Home**. Tap above it, or swipe down, to close it.
+    **Index New Books**, **Browse All Files**, **Explicit** and **Home**. Tap above it, or swipe down, to
+    close it.
+  - **Explicit** (in the menu) shows only fics rated Explicit. It's black while it's on; tap it again to
+    see everything.
   - **Sort:** Title A–Z / Z–A, Author A–Z / Z–A, Shortest or Longest First, Recently Updated, Newest
     or Oldest Added, Series, or Fandom A–Z.
   - **Tap a fandom or tag** on a card to see only the fics with it; **Back to the Previous List**
@@ -166,11 +168,15 @@ CindrO3 reads the EPUB and TXT files on your Kindle: anything you download from 
     **Finished** (or **Waiting for Chapter** if it's a work in progress). **Series** lists the other
     parts you have, with the next one marked; **Back to the Story** returns to the last page.
   - **Pin a book:** long-press a cover on the home screen to keep it at the front (a dot in its
-    corner shows it's pinned). Long-press again to unpin. You can pin up to 12.
+    corner shows it's pinned). Long-press again to unpin. You can pin up to five.
+  - **The covers on Home** are five books: your pinned ones, then the last ones you opened. Each is as
+    wide as its own cover, so none is cropped. Opening another pushes the oldest off (it's still in the AO3 Library). Pinned books count towards the five
+    and never get pushed off. When a book is deleted or removed from Recents, the last one pushed off
+    comes back.
 - **The Reader Menu:** tap the **middle** of the page, or swipe up from the **bottom edge**. At the
   top: **‹** and **›** for the previous / next chapter, and a progress track (tap or drag the dot to
   jump anywhere). Below: **Contents**, **Text** and **More**. Swipe down, or tap the page, to put it
-  away.
+  away. (Where a panel has more rows than fit your screen, **‹** and **›** beside its name show the rest.)
   - **Contents:** the chapters (the one you're in is bold); tap one to go there.
   - **Text:** Reading Font, Font Size, **Paragraph Style** (Indented gives the printed-book look: no
     blank lines between paragraphs, first lines indented), **Paragraph Spacing** (None, Normal — the
@@ -195,7 +201,8 @@ CindrO3 reads the EPUB and TXT files on your Kindle: anything you download from 
     or `.otf` files into the Kindle's `fonts` folder over USB (keep names like `Lora-Regular.ttf`,
     `Lora-Bold.ttf`). Fonts that can't write English letters aren't listed.
   - **Interface Text Size:** **A−** / **A+**, from Smallest to Largest. Smaller text fits more fics
-    on each page. Your books keep their own text size.
+    on the screen. Your books keep their own text size. (With a wide font, the largest sizes stop
+    growing where the words would no longer fit your Kindle's screen.)
   - **Home Screen:** Carousel (covers) or List. **Books on Home:** Shown, or **Hidden** for privacy
     (Home then shows no covers, titles or "Continue Reading"; your books are still in the AO3
     Library). **Home Background:** **Book Cover**, **Random

@@ -917,6 +917,8 @@ public:
   RefreshHint refreshHint() const { return refreshHint_; }
   RefreshHint lastRenderRefreshHint() const { return lastRenderHint_; }
   bool interactionOverflowed() const { return interactions_.overflowed(); }
+  // (CindrO3: the touch targets, for its simulator's layout check: src/layout_check.h.)
+  const InteractionBuffer<MaxInteractions> &interactions() const { return interactions_; }
   bool handlerOverflowed() const { return handlerOverflowed_; }
   ActionEvent lastEvent() const { return lastEvent_; }
 

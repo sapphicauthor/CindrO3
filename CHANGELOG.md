@@ -1,10 +1,93 @@
 # Changelog
 
 Every change to the project, newest first. The native app's version is in
-`kindle/package/manifest.json`. Older entries also cover the KOReader plugin (its own "Plugin"
-versions), which is no longer part of the project; they're kept as history.
+`kindle/package/manifest.json`.
 
 ## 2026-12-31
+
+### 0.32.4 to 0.32.9 published
+
+- **0.32.9 is out,** with everything from 0.32.4 on (below), on GitHub and in the KPM repository: type
+  `;kpm update`, then `;kpm install cindro3`. It has been tried on a Paperwhite (2024) and runs well
+  there. The other Kindles are still untested: they've only been checked in the simulator.
+- **Packages** list their files as the Kindle's own (root), not under the user name of whoever built them.
+- **Docs:** the README, HOWTO (the built-in User Manual), roadmap and `docs/DEVICES.md` are up to date with it.
+
+### Native app 0.32.9: covers keep their own shape on Home
+
+- **Each book in the carousel is as wide as its own cover:** the height stays the same, and a tall cover makes a
+  thinner card, a square one a wider card. Every card used to be 2:3, so other covers had white bars beside
+  or above them. No cover is cropped.
+- Only a cover more than about 1.4 times as wide as it's tall makes a lower card, so that all of it
+  fits and the books beside it still show.
+- Cover pictures kept from before 0.32.7 are cleared out as each book's new one is made.
+- **Tests:** five cover shapes, from half as wide as they're tall to three times as wide, on every Kindle's
+  screen size (`tests/check_models.py`).
+
+### Native app 0.32.8: the middle cover matches the others
+
+- **The middle book on Home has the same frame as the books beside it:** the white band inside its frame is
+  gone, and its line and corners are the same. Its cover is a little bigger for it.
+
+### Native app 0.32.7: every screen fits every Kindle, and a menu in the middle
+
+- **The home screen's menu sits in the middle of the space under the covers:** as far from the carousel as
+  from the bottom of the screen, on every Kindle and at every text size.
+- **Every screen was checked at the size of every Kindle CindrO3 is for** (seven sizes, 600 x 800 to
+  1980 x 2640), with the smallest, default and largest interface text, in the simulator. What didn't
+  fit was mostly on the 6-inch Kindles or with the largest text, and is fixed:
+  - Names of settings, buttons and tabs were cut off. They now use smaller letters, or a second line, when
+    there isn't room.
+  - The reader's **Text**, **More** and **Contents** panels could be taller than the screen. When their rows
+    don't all fit, they have pages now (‹ and › beside the title).
+  - Lists with a set number of rows (Sort & Filter, a fic's menu, Status Bar) no longer run off the bottom.
+  - Book cards show their last line (chapters, words, date) in full.
+- **Fixed on every Kindle:** adding a book's first bookmark from **More** made the panel one row taller than the
+  room it had, which pushed Contents, Text and More off the bottom of the screen until you reopened the menu.
+- **Fixed:** a cover smaller than the screen didn't fill it as Home's background.
+- **Wide fonts:** if you pick a wide interface font, such as Open Dyslexic, the largest text sizes stop
+  growing where names would no longer fit the screen.
+- **An empty AO3 Library** says how to add your fics.
+- **Tests:** `./build.sh test` now walks through the whole app 42 times, on every screen size and also in
+  landscape and in Open Dyslexic, and fails if text is cut off or overlaps, or a button is too small or off
+  the screen (`tests/check_models.py`; `./build.sh models` runs only that). Only the Paperwhite 2024 has been
+  tried for real.
+
+### Native app 0.32.6: four fics a swipe, an Explicit button, fractals, a centred menu
+
+- **The AO3 Library scrolls four fics at a time,** however long or short the swipe. Where fewer than four
+  fit whole (long summaries, big text), it moves by those, so none is skipped. It still loops.
+- **Explicit** (in the library's menu): shows only fics rated Explicit. The button is black and the line at the
+  top says "Explicit" while it's on; tap it again to see everything. It works together with Sort &
+  Filter, and it's remembered.
+- **Fractals:** generated covers with an odd seed are now fractals: Julia sets, the Mandelbrot set's edge,
+  the Burning Ship (ghostly castles over water) and Newton fractals. Even seeds share the six styles there
+  were, so some of those covers change too. The parts of a series still match. The generated Home
+  background and sleep screen use both kinds.
+- **The home screen's menu is centred,** with its icons in a column.
+- In the library's menu, Home is now beside Explicit, and **Back to the Previous List** has a row of its own.
+
+### Native app 0.32.5: the last five books on Home
+
+- **The carousel holds five books:** your pinned ones, then the last ones you opened. Opening another
+  pushes the oldest off the end. It used to hold up to 12, filled up with books you hadn't opened. Until
+  you've opened five, the newest books on the Kindle still fill the empty places.
+- **Pins stay, and count towards the five.** You can pin up to five now (it was 12). If you had more,
+  none are lost: the first five show, and the next one comes up when you unpin one.
+- **Delete a book, or take it off Recents, and the last one pushed off comes back** in its place. (The
+  last 12 books you opened are remembered; files deleted outside CindrO3 no longer count.)
+- After you open a book, Home starts from the front of the carousel again (it could stop on another
+  book, as the order had changed). The Dashboard's **Recents** still lists the last 12.
+
+### Native app 0.32.4: cut-off text ends in "..."
+
+- **Fixed:** text too long for its place (titles, tags, summaries, list rows) now ends in "...". The
+  three dots took up no room and weren't drawn, so it just stopped. In a font without a period, it
+  ends in a dash. (This is CindrO3's second change to the bundled FreeInk SDK; test: `tests/test_ellipsis.cpp`.)
+- **Tools:** `kindle_sync` has `unputdir`, which takes back a folder that `putdir` copied to the Kindle.
+  It deletes only the files it can match by name, and never prints the names of any others.
+- **Tidied:** leftovers from things that are no longer part of the project are gone from the docs, the
+  comments and this changelog.
 
 ### Native app 0.32.3: a library that scrolls, Back on the PIN pad, and a clean-up
 
@@ -24,7 +107,6 @@ versions), which is no longer part of the project; they're kept as history.
   `documents/CindrO3 Test Books`. It doesn't any more. A folder from an earlier install can be deleted.
 - **Tidied:** the bundled FreeInk SDK lost its own tests, sample documents and design tools, which
   nothing here used. The font checks no longer look in one particular folder (set `AVESO3_FONTS`).
-  Comments about the old KOReader plugin are gone.
 - **Docs:** the README has an **Update** section. `;kpm install cindro3` updates only CindrO3;
   `;kpm upgrade` updates everything installed with KPM.
 
@@ -57,8 +139,7 @@ versions), which is no longer part of the project; they're kept as history.
 
 A Paperwhite 5 (2021) owner saw a flash and then a white screen. Without a PW5 to test on, this
 release fixes what research showed was broken on other Kindles, and makes the next report explain
-itself. The hardware research is in [`docs/DEVICES.md`](docs/DEVICES.md). KOReader's Kindle support
-was the reference for how each model behaves; no KOReader code is used.
+itself. The hardware research is in [`docs/DEVICES.md`](docs/DEVICES.md).
 
 - **Paperwhite 4 (2018) and Kindle (2019):** the app was built for the Cortex-A7, and these Kindles
   have a Cortex-A9, which lacks the A7's hardware divide. The program held 155 such instructions, so
@@ -227,7 +308,7 @@ Bugs found by reviewing the whole app, fixed (with tests where a computer can te
 - **The dots under "Enter PIN" are pixel art:** 5 x 5 blocks the size of the padlock's pixels,
   solid for each digit typed and an outline for the rest.
 
-### Native app 0.26.0: pixel-art buttons, a smaller PIN pad, and CindrO3 is only the app now
+### Native app 0.26.0: pixel-art buttons and a smaller PIN pad
 
 - **Every button is pixel art:** buttons, keys, tick boxes, tag pills and text fields have a stepped
   outline, one "pixel" thick (the same size as a pixel in the menu icons), with corners cut in
@@ -238,10 +319,6 @@ Bugs found by reviewing the whole app, fixed (with tests where a computer can te
   a Paperwhite, down from 13 mm), so the pad is harder to read over your shoulder while staying
   easy to hit. The padlock, message, dots and digits shrink with it, and the keys' outlines match
   the delete key's pixel size.
-- **The KOReader plugin is no longer part of CindrO3.** The plugin, its Lua tests and its tools are
-  gone; so is the app's one-time import of the plugin's reading statuses ("Statuses Brought Over
-  from KOReader"), and KOReader's font folder in the font list (copy any fonts you want into the
-  Kindle's `fonts` folder).
 - **Send to AvesO3 is listed as coming soon.** The Send to AvesO3 Firefox extension is meant to work
   with CindrO3 as it does with AvesO3, but the app can't receive fics over Wi-Fi yet, and AO3
   currently has EPUB downloads turned off. The README and HOWTO say so, and will say "works" once a
@@ -283,7 +360,7 @@ Bugs found by reviewing the whole app, fixed (with tests where a computer can te
   with two full refreshes, so no ghost of the wake scene's frames (or the PIN pad) stays behind;
   the PIN pad itself also comes up with two.
 
-### Native app 0.24.0 and plugin 0.4.0: the project is now CindrO3, a fork of AvesO3
+### Native app 0.24.0: the project is now CindrO3, a fork of AvesO3
 
 - **"AvesO3 for Kindle" is now CindrO3**, an independent fork of AvesO3 (by SiliconAves) and
   sapphicauthor's port of it. The app, its screens, the User Manual, its files, logs and
@@ -294,13 +371,10 @@ Bugs found by reviewing the whole app, fixed (with tests where a computer can te
   names they had at the time.
 - **Your data comes along:** the first time CindrO3 starts it renames the Kindle's `aveso3` folder
   to `cindro3` (settings, PIN, AO3 index, bookmarks, reading places, caches) — moved, not copied,
-  and never over an existing `cindro3` folder. The plugin likewise renames
-  `koreader/settings/aveso3.lua` and `aveso3_library.lua`. The app still reads statuses from the
-  plugin's old file until then, and the indexer skips the old folder if it's still there.
-- New names: KPM package `cindro3` (`;kpm launch cindro3`), the library shortcut `CindrO3.sh`, the
-  plugin `cindro3.koplugin` (its KOReader actions are **CindrO3: …**), build variables
-  `CINDRO3_*`. The old `aveso3` package and
-  `AvesO3.sh` shortcut are left on the Kindle until you remove them (HOWTO).
+  and never over an existing `cindro3` folder. The indexer skips the old
+  folder if it's still there.
+- New names: KPM package `cindro3` (`;kpm launch cindro3`), the library shortcut `CindrO3.sh`, build
+  variables `CINDRO3_*`. The old `aveso3` package and `AvesO3.sh` shortcut are left on the Kindle until you remove them (HOWTO).
 
 ### Native app 0.23.0: PIN Lock, and indexing books as they're opened
 
@@ -338,7 +412,7 @@ Bugs found by reviewing the whole app, fixed (with tests where a computer can te
   app is packaged (`tools/make_manual.py`), so it always matches the app. It isn't added to Recents
   or the AO3 Library.
 - A code check (the compiler's static analyzer and a spelling pass over every word the app shows)
-  found no bugs or typos; the KOReader status import's file reading was tidied.
+  found no bugs or typos.
 
 ### Native app 0.21.1: Title Case throughout
 
@@ -406,7 +480,7 @@ Bugs found by reviewing the whole app, fixed (with tests where a computer can te
 
 - **Paragraph style** (reader menu > Text): **Book's own** (as the book has it) or **Indented** —
   the printed-book look most fiction has: no blank line between paragraphs and each paragraph's
-  first line indented, as KOReader's "embedded style" off. AO3 downloads put a blank line around
+  first line indented. AO3 downloads put a blank line around
   every paragraph, and many works also have blank lines typed as empty paragraphs; Indented
   removes both (an AO3-style test chapter goes from 11 pages to 5). Headings keep their spacing;
   reading positions and bookmarks are unaffected. Remembered.
@@ -575,9 +649,9 @@ Bugs found by reviewing the whole app, fixed (with tests where a computer can te
 
 - **Index New Books looks through the whole Kindle drive** (everything you see over USB), not just
   `documents`: any EPUB or TXT in any folder of yours is found, AO3 fic or not. It skips the
-  system's folders at the top of the drive (`system`, `koreader`, `extensions`, `kmc`/`kpm`,
+  system's folders at the top of the drive (`system`, `extensions`, `kmc`/`kpm`,
   `aveso3`, `mrpackages`, `libkh`, `linkss`, `linkfonts`, `usbnet`, `fonts`, `screensaver`,
-  `updates`), hidden folders and files, KOReader's `.sdr` notes and Windows' `System Volume
+  `updates`), other readers' folders, hidden folders and files, `.sdr` folders and Windows' `System Volume
   Information` / `$RECYCLE.BIN`.
 - Test: a pretend drive with books in `documents/` and a folder of your own (found) and in system
   folders (skipped); TXT words and chapters.
@@ -615,7 +689,7 @@ Bugs found by reviewing the whole app, fixed (with tests where a computer can te
   would be (AO3 fics keep the square: it's where their rating, status and warnings are).
 - Tests: word counting, TXT chapters, and a non-AO3 EPUB's counts.
 
-### Native app 0.10.0: Sort & Filter, a fic's menu, statuses from KOReader
+### Native app 0.10.0: Sort & Filter, and a fic's menu
 
 - **AO3 Library entries look like AvesO3's:** the square beside the title (in the bold header font)
   and "author • 2 of *Series*"; the fandom as a dark pill and the first tags as outlined pills; up
@@ -638,9 +712,6 @@ Bugs found by reviewing the whole app, fixed (with tests where a computer can te
   **Book Status** (pick one of the five), **Reindex Book**, and **Delete** (asks first, then the
   same full wipe as the File Browser's).
 - **Opening an unread fic marks it Reading**, as on AvesO3.
-- **Statuses come over from the KOReader plugin** the first time a fic is indexed (read from
-  `koreader/settings/aveso3.lua`), so nothing has to be re-entered. The indexing summary says how
-  many came over.
 - **Deleting a book leaves no trace in the AO3 Library either:** its index row (title, tags,
   summary) and its lines in `failures.log` are erased too. The index stays on the Kindle; nothing is
   sent anywhere.
@@ -656,8 +727,7 @@ Bugs found by reviewing the whole app, fixed (with tests where a computer can te
   wide font wouldn't fit their names; the Sort & Filter button grows to fit its name too.
 - Fixed: "bold" text (the chosen Settings tab) wasn't bold — the body font has no bold, so bold
   text now uses the bold header font.
-- Tests: `test_ao3_query` (every filter, sort, search rule, saving the choices, and reading the
-  plugin's statuses, including a cut-short file); the indexer test checks a delete erases the book
+- Tests: `test_ao3_query` (every filter, sort and search rule, and saving the choices); the indexer test checks a delete erases the book
   from the index and the failures log; `ao3_script` drives the whole thing in the simulator.
 
 ### Native app 0.9.0: the AO3 Library, AvesO3's home menu, and Settings
@@ -665,8 +735,7 @@ Bugs found by reviewing the whole app, fixed (with tests where a computer can te
 - **The AO3 Library** (port of AvesO3's Ao3Librarian and AO3 Library, resized for the Kindle). The
   app reads each fic's details from the book itself — the AO3 preface page of AO3-downloaded EPUBs,
   or FanFicFare's title page: rating, warnings, fandoms, relationships, characters, tags, series and
-  part, words, chapters, complete / in progress, dates, summary and work id. (A C++ port of the
-  plugin's `aveso3_ao3meta.lua`, checked against the plugin's own test fics.)
+  part, words, chapters, complete / in progress, dates, summary and work id.
 - **Index New Books** looks through the `documents` folder one book at a time, with a progress bar
   and a **Stop** button, then shows what it found (new, updated, unchanged, other books, couldn't
   read, gone) and up to 10 books it couldn't read. Unchanged books are skipped, changed ones re-read,
@@ -795,13 +864,13 @@ list (known issues, then function, privacy, looks, later).
   device log showed only "going to sleep" events, no wake.
 - **The fix — the app can no longer be stranded, whatever the firmware sends:**
   - While asleep, the app asks the Kindle's power service directly whether it's really asleep
-    (`lipc-get-prop com.lab126.powerd state`, as KOReader does). If the Kindle is awake, the wake
+    (`lipc-get-prop com.lab126.powerd state`). If the Kindle is awake, the wake
     screen appears. It checks after a 4-second settling time, then every 1.5 s (every 10 s after a
     minute); a real suspend freezes the app, so this costs nothing while properly asleep.
   - A touch while "asleep" triggers the same check at once (and if the state can't be read, the touch
     counts as awake — never stranded).
   - More wake names are accepted (`exitingScreenSaver`, `wakeupFromSuspend`), the listeners use
-    KOReader's never-time-out form (`-s 0`), and a third listener logs every power event the Kindle
+    the never-time-out form (`-s 0`), and a third listener logs every power event the Kindle
     sends (`power event: ...` in `aveso3.log`) so we can see what this firmware really does.
   - Going back to sleep after 5 seconds only presses the power button if the Kindle is really awake
     (pressing toggles, so pressing while asleep would wake it).
@@ -818,7 +887,7 @@ list (known issues, then function, privacy, looks, later).
 
 - **Sleep is private now.** The power button (or the sleep timer, or the cover) used to close the app
   without redrawing, so the page stayed on the e-ink while the light went off. The app now stays
-  running through sleep, as KOReader does: it saves your place, replaces the whole screen with the
+  running through sleep: it saves your place, replaces the whole screen with the
   sleep background (a blank page for now) with a full refresh, and ignores touches while asleep.
 - **Waking needs a swipe**, like the Kindle's own: a wake slider appears — a little crescent moon and
   two stars, "Swipe up to wake the story", rising dashes over a handle at the bottom edge. Swipe up
@@ -830,15 +899,14 @@ list (known issues, then function, privacy, looks, later).
   That's the groundwork for sleep pictures (see README "Ideas for later").
 - **Delete a book:** long-press a book in the Library (or Recent books) for "Delete this book for
   good?" Yes erases, as a privacy feature: the book file, its page and cover cache, its reading place
-  and bookmarks, KOReader's `.sdr` sidecar next to it, and every mention in the settings (recent,
+  and bookmarks, any `.sdr` sidecar next to it, and every mention in the settings (recent,
   pinned, last book). The log records that a book was deleted but not which. Folders can't be
   deleted this way. (The Kindle's own library may list the title until it next rescans.)
 - **Fixed before it shipped:** a book's internal id includes its file size, and the first version of
   the wipe deleted the file before working out the id — so it missed the place file and cache. It now
   works out every path first, and a new test checks that nothing is left behind.
 - Power events come from two `lipc-wait-event` listeners (`goingToScreenSaver`, `outOfScreenSaver`),
-  one per event; going back to sleep uses `lipc-set-prop -i com.lab126.powerd powerButton 1` (both as
-  KOReader does on this Kindle).
+  one per event; going back to sleep uses `lipc-set-prop -i com.lab126.powerd powerButton 1`.
 - New tests: `test_outline` (the compositor), `tests/power_script.txt` (blank sleep, ignored touches,
   5-second timeout, tap doesn't unlock, swipe does, same page after), `tests/delete_script.txt` (every
   trace of a deleted book is gone). The simulator gained `sleep`, `wake` and `wait MS` script lines.
@@ -958,7 +1026,7 @@ reading status line — all the dated entries below.
 
 - **The project is in git now** (first commit). The build output (`kindle/out/`) and FBInk's source
   are left out; see `kindle/README.md` for how to fetch FBInk.
-- **Missing files restored:** the app's fonts, the plugin's Ubuntu fonts and parts of FBInk.
+- **Missing files restored:** the app's fonts and parts of FBInk.
 - **Build fixed:** `stb_truetype.h` was missing from the SDK. A copy now lives in
   `kindle/third_party/stb/` and the build uses it.
 - Tests: reader and gestures pass again. (The font-choosing test was still waiting on its stand-in
@@ -992,7 +1060,7 @@ reading status line — all the dated entries below.
 
 - **Installed** and tried on the Kindle: everything worked.
 - **Fonts that can't write English are left out** of the Fonts list. About a fifth of the list
-  showed only "□" boxes. These were KOReader's Arabic, Bengali and Devanagari fonts and its symbols
+  showed only "□" boxes. These were Arabic, Bengali and Devanagari fonts and a symbols
   font (tested), and most likely the Kindle's built-in fonts for Chinese, Japanese and Indian
   scripts. All 65 of your own font families were fine. Now each font file's character map is
   checked while scanning (a few KB per file, so it stays quick), and only fonts with every letter
@@ -1020,7 +1088,7 @@ reading status line — all the dated entries below.
   About a fifth of the fonts showed only "□" boxes (fixed in 0.5.0).
 
 - **Fonts screen** (new button on the home screen): every font family on the Kindle, each name
-  drawn in its own font. Fonts come from your `fonts/` folder, KOReader's fonts, the Kindle's own
+  drawn in its own font. Fonts come from your `fonts/` folder, the Kindle's own
   built-in fonts (Bookerly and friends) and AvesO3's. Swipe up or down for more pages.
 - **Tap a font to use it everywhere** in the app: its regular style for text, its bold style for
   titles. The header, buttons and pane re-measure themselves for the new font. The choice is
@@ -1059,7 +1127,7 @@ reading status line — all the dated entries below.
 - The pane now has AvesO3's **Brightness** and **Warmth** slider rows: drag the bar or tap - / +;
   the readout shows the level as a percentage. Warmth goes from cool (blue) to warm (amber).
   The light is set through the Kindle's own power service (`lipc`, `flIntensity` and
-  `currentAmberLevel`, levels 0-24), like KOReader; the Kindle remembers the levels after the app
+  `currentAmberLevel`, levels 0-24); the Kindle remembers the levels after the app
   closes. While a slider is dragged, the light is updated every 150 ms and the pane redrawn every
   250 ms.
 - The **Refresh** tile became **Backlight: On / Off** (filled when on). Off remembers the brightness;
@@ -1075,7 +1143,7 @@ reading status line — all the dated entries below.
   `scriptlets/` and in `documents/`), checked by listing the folders afterwards. First run pending.
 - New `tools/kindle_sync.c` and `./build.sh install`: copy to and from the Kindle over USB in a
   single connection, because the Kindle leaves USB mode as soon as a connection closes.
-- Checked against KOReader's own KPM package on the Kindle: same layout, same shortcut format
+- Checked against another KPM package: same layout, same shortcut format
   (`# Name:`, `# DontUseFBInk`, `/var/local/kmc/bin/kpm launch ...`), same install of the shortcut
   into `documents/`.
 
@@ -1088,13 +1156,12 @@ reading status line — all the dated entries below.
 - Opening and closing the pane always does a **full refresh**, so it leaves no ghosting.
 - The "Full refresh" button on the home screen moved into the pane.
 - Research: KUAL is legacy on current jailbreaks; the app uses KPM and scriptlets only.
-- Found on the Kindle: KPM keeps packages in `kmc/kpm/packages/` (KOReader, kTerm, KinAMP, kuala).
+- Found on the Kindle: KPM keeps packages in `kmc/kpm/packages/`.
   The first copy of AvesO3 (by hand) never arrived there.
 
 ### Project
 
 - New `README.md` (project overview), `HOWTO.md` (step-by-step) and this `CHANGELOG.md`.
-  The plugin's own manual moved to `aveso3.koplugin/README.md`.
 
 ## 2026-11-21
 
@@ -1104,42 +1171,6 @@ reading status line — all the dated entries below.
   fonts (Ubuntu, Noto Sans) at Kindle size, touch with FreeInk's tap / long-press / swipe rules,
   fast and full e-ink refreshes through FBInk.
 - Built on the Mac with Zig for the Kindle's ARM chip (hard float, glibc 2.17).
-- KPM package `aveso3` (`;kpm launch aveso3`): the launcher pauses the Kindle's own interface like
-  KOReader does and always restores it; the app closes when the Kindle goes to sleep.
+- KPM package `aveso3` (`;kpm launch aveso3`): the launcher pauses the Kindle's own interface
+  and always restores it; the app closes when the Kindle goes to sleep.
 - A Mac test mode that saves every screen as a picture and plays scripted touches.
-
-### Plugin 0.3.2 — refresh options
-
-- Full refresh on a two-finger tap on any AvesO3 screen, a tap on the top bar (Home, Dashboard) or
-  a hold on the top bar (AO3 Library).
-- Automatic full refresh every few page turns (**AvesO3 → Look → Full refresh**; default every 6).
-- Home always opens with a full refresh (its dithered picture ghosts badly otherwise).
-
-### Plugin 0.3.1 — crash fix
-
-- **Fixed:** KOReader closed at every start after 0.3.0. The plugin's font path was relative, so
-  KOReader couldn't load the Ubuntu font and the Home screen failed on its first text. The path is
-  now absolute, and KOReader's own font is used if a font ever fails to load.
-- A safety net on every AvesO3 screen: an error now shows "AvesO3 could not draw this screen" and
-  is written to `crash.log`, instead of closing KOReader.
-- Removed the deprecated `name` field from `_meta.lua`.
-
-### Plugin 0.3.0 — Home, Dashboard, Raincloud
-
-- **Home screen** like AvesO3's: header (clock, battery), book tile (cover, fandom pill, title,
-  author, progress), icon menu (AO3 Library, Dashboard, Browse Files, File Transfer, Settings).
-- **Raincloud** background: the current book's cover, dithered, behind Home, with 3 px outlines.
-- **Dashboard** with the tabs For Later, New Chapters, WIPs and Recents and AvesO3's status icons.
-- **Marked for Later**: a numbered queue, shown in the AO3 square and the Dashboard.
-- One long-press menu for books everywhere.
-- Fixed before release: the Home tile could free the cached cover the background still used.
-
-### Plugin 0.2.0 — AvesO3's AO3 Library
-
-- The AO3 Library drawn like AvesO3: the AO3 square, title, author and series, tag
-  pills, summary and stats, sized to the Kindle's 300 dpi; AvesO3 touch behaviour.
-
-### Plugin 0.1.0 — first version
-
-- AO3 Library with Sort & Filter, the five statuses, pinned fics, new chapters from AO3, and the
-  Send to AvesO3 receiver (`crosspoint.local`) for the browser extension.

@@ -55,8 +55,19 @@ how-to, and the details for each model are in [`docs/DEVICES.md`](docs/DEVICES.m
 - **It says what went wrong:** a message on the screen if CindrO3 stops or the firmware is too old,
   and a more useful log (still without your books' names or your serial number).
 - **The AO3 Library scrolls:** one long list that fills the whole screen, instead of pages with a gap
-  at the bottom. Swipe further to go further; at the end it loops back to the start.
+  at the bottom. A swipe moves four fics; at the end it loops back to the start.
+- **An Explicit button** in the library's menu shows only fics rated Explicit, until you tap it again.
+- **Fractal covers:** half the books without a cover now get a fractal instead.
 - **PIN pad:** the corner key now says **Back**, which fits on it (it was a cut-off "Cancel").
+- **Your last five books on Home:** opening another pushes the oldest off. Pinned books
+  stay, and count towards the five.
+- **Every screen fits every Kindle:** the whole app was checked, in the simulator, at the size of each Kindle
+  it's for, from the smallest text to the largest, and what was cut off is fixed.
+- **Home's menu** sits in the middle of the space under the covers.
+- **Covers keep their own shape on Home:** each card is as wide as its cover, tall, square or wide, and none are
+  cropped.
+- **Cut-off text ends in "...":** long titles, tags and summaries show that there's more, instead of
+  just stopping.
 
 Everything else is in the [changelog](CHANGELOG.md).
 
@@ -108,10 +119,8 @@ Your settings, PIN, library, bookmarks and reading places are kept. Installed ov
 
 CindrO3 is built on [AvesO3](https://github.com/SiliconAves/AvesO3) by SiliconAves, CrossPoint, the
 FreeInk SDK and [FBInk](https://github.com/NiLuJe/FBInk) by NiLuJe. Its interface font is
-[Pixelify Sans](https://github.com/eifetx/Pixelify-Sans). How it treats each Kindle model (CPU,
-touch panels, the launcher's hand-over) was worked out with [KOReader](https://github.com/koreader/koreader)'s
-Kindle support as a reference; no KOReader code is used (details in
-[`docs/DEVICES.md`](docs/DEVICES.md)). It isn't made or endorsed by Amazon, the
+[Pixelify Sans](https://github.com/eifetx/Pixelify-Sans). How it treats each Kindle model
+is written up in [`docs/DEVICES.md`](docs/DEVICES.md). It isn't made or endorsed by Amazon, the
 Archive of Our Own or the AvesO3 authors.
 
 CindrO3 is free software under the [GPL-3.0](LICENSE) (because it includes FBInk). The parts it

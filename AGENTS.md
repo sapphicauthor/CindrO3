@@ -14,8 +14,7 @@ credit the fork or point at an upstream design ("AvesO3's PinLockActivity"), and
 extension's real name, Send to AvesO3.
 
 The project is one app, in `kindle/`: a **native Kindle app** (C++) that runs directly on the device
-via KPM (`;kpm launch cindro3`). Version in `kindle/package/manifest.json`. (A KOReader plugin was
-once a second part; it was dropped in 0.26.0 and is only in the CHANGELOG's history.)
+via KPM (`;kpm launch cindro3`). Version in `kindle/package/manifest.json`.
 
 Guiding principle: this project exists to make **CindrO3** work well and look good on Kindle. For
 design/placement/feature decisions, mirror **AvesO3** ([its sources](https://github.com/SiliconAves/AvesO3)),
@@ -124,7 +123,9 @@ Persistence rule: anything the user can change must survive restart/reinstall, s
   `bookmarks_script`, `delete_script`, `power_script`) driving the file
   panel and asserting on logged output / dumped PGMs.
 - `./build.sh host|kindle|package|install`. `install` builds the `.kpkg` and pushes it
-  over USB in one connection (no test books since 0.32.3) (the Kindle drops USB when a connection closes).
+  over USB in one connection (the Kindle drops USB when a connection closes), without test books since
+  0.32.3. Never print or write down what else is on the Kindle: list only CindrO3's own folders, and use
+  `kindle_sync`'s `unputdir` (0.32.4) to take copied files back; it counts other files, never names them.
 - The host simulator is the real automated test surface (the Mac can't do multi-touch or lipc). On
   device you can only push files and pull logs over MTP — **no shell**. Pull `cindro3.log` to debug
   (it logs fonts found, settings restored, touch device, radios, reader opens).
@@ -136,12 +137,13 @@ Persistence rule: anything the user can change must survive restart/reinstall, s
   `fonts_script`. When you change tile/menu counts, re-run and recalibrate the affected tap.
   **Measure with the test environment** (`CINDRO3_FONTS=src/fonts CINDRO3_BOOKS=out/books
   CINDRO3_HYPHENATION=out/hyph-en-us.fibh`, as `build_tests` exports): without them the fallback font
-  is smaller and every row lands elsewhere. Home menu rows (Paperwhite 2024, test fonts, 0.15.0): AO3
-  Library 988, Dashboard 1088, Bookmarks 1188, Settings 1288, Return to Kindle 1388. A fic's menu rows:
+  is smaller and every row lands elsewhere. **Prefer `press WORDS`** (0.32.7: presses the button that says
+  so; exact text first, then text starting with it; `press A | B` for either), which survives layout
+  changes; Home's menu is only pressed that way now. A fic's menu rows:
   Favorite 291, Status 372, For Later 456, Reindex 537, Delete 618. AO3 Library buttons: Index 1405, Browse All Files
   AO3 Library (0.13.0): everything is in the menu pane — handle "▲ Menu" (636, 1629); in the pane
   Sort (318, 1401), Sort & Filter (954, 1401), Index (318, 1514), Browse All Files (954, 1514), Home
-  (636, 1620) or Back to the previous list (318, 1620) + Home (954, 1620). First card from y≈205.
+  (954, 1620), Explicit (318, 1620); after a tag tap, Back to the Previous List above them all (636, 1288). First card from y≈205.
   Sort & Filter rows: Fandom 372, Relationship 456, Character 537, Title 618, Author 699, Status
   781, Text 862, Sort 945, Order 1027; Apply 1512. Sort drop-down (from the pane's Sort): choices
   from y≈298, 82 apart (Longest First 708); top card's "Found Family" pill (639, 441) by Longest. Tag pills are their own tap targets (registered
@@ -180,9 +182,12 @@ Persistence rule: anything the user can change must survive restart/reinstall, s
   into `state.rotatedPage` and `blitRotated()` onto the panel; `KindleInput::setRotation` turns
   touches before the gesture classifier; apps get `setDevice()`. Only `Page::Reader` is turned
   (`applyOrientation()` in `go()`); `goToSleep()` turns upright. Host scripts use logical coords.
-- **The bundled FreeInk SDK** (`kindle/third_party/freeink-sdk`, since 0.32.0) has one CindrO3
-  change: `LayoutParams::skipBlankParagraphs` (default off; in the cache hash only when on). If you
-  replace the SDK, carry that change over. Only the UI, font and book libraries are bundled (no
+- **The bundled FreeInk SDK** (`kindle/third_party/freeink-sdk`, since 0.32.0) has four CindrO3
+  changes: `DisplayTarget` isn't `final` and `FreeInkApp::interactions()` exists (0.32.7, both for the
+  simulator's layout check), `LayoutParams::skipBlankParagraphs` (default off; in the cache hash only when on), and
+  `ellipsisText()` in `FreeInkUIDisplayTarget.h` (0.32.4: "…" is drawn as three periods from the
+  slot's own font; upstream only looks in its bitmap font, so with ours nothing was drawn). If you
+  replace the SDK, carry all four over. Only the UI, font and book libraries are bundled (no
   FreeType: CindrO3 renders with `TtfFont`), without their own host tests and UI design tools
   (removed in 0.32.3); `FreeInkBook/test/fixtures/` stays, because the test books are made from it.
 - **Paragraph style "Indented"** = `PageStyle::bookStyle false`: `Reader` swaps the book's CSS for
@@ -190,7 +195,7 @@ Persistence rule: anything the user can change must survive restart/reinstall, s
   skipBlankParagraphs.
 - **The AO3 Library is a scrolling list** (0.32.3), not pages: `State::ao3Scroll` (pixels), `ao3Tops` (where
   each card starts) and `ao3View` (the window's height); `scrollAfterSwipe()` in `src/list_scroll.h`
-  decides where a swipe lands (twice the finger's travel, settling on a whole card, never past the
+  decides where a swipe lands (`kRowsPerSwipe`, four cards on, always a whole card at the top, never past the
   card cut off at the bottom; loops at both ends, as AvesO3's `ButtonNavigator`). It scrolls on
   `GestureClassifier::dragY()`, which also reports drags too slow to be a swipe. Cut-off cards are
   drawn past the window, then the status line and Menu bar are painted over them; tap targets are
@@ -200,7 +205,8 @@ Persistence rule: anything the user can change must survive restart/reinstall, s
 - **AO3 Library has no header** (0.18.0): content starts at P(10); first card y≈75–375 (title row
   ≈105); the drop-down's choices from y≈126 (Longest First 536); the top card's "Found Family"
   pill (624, 219) by Longest First. Taps in the top band don't open the pane on this screen.
-- **Generated covers** (`gencover.h`): `coverSeed(title, author, workId, series, part)` (tidied,
+- **Generated covers** (`gencover.h`; an odd `style` seed draws a fractal, an even one one of six styles;
+  fractals are worked out on a coarse grid, so a full screen stays quick on a Kindle): `coverSeed(title, author, workId, series, part)` (tidied,
   lower-cased; series picks the style) and `generateCover(seed, w, h, &Cover)`; `generatedCoverFor()`
   in main.cpp caches them in `state.covers` under "gen:" keys. Used when a book has no cover picture.
 - **Pictures** (`picture_file.*`): `loadPicture(path, minW, minH)` (pngle / TJpgDec, shrunk while
@@ -296,8 +302,8 @@ Persistence rule: anything the user can change must survive restart/reinstall, s
   kernel; on soft-float firmware (no `/lib/ld-linux-armhf.so.3`) it says so with `eips` and exits
   *before* touching pillow/awesome; stops the 5.17+ `statusbar` job (if `/etc/upstart/statusbar.conf`)
   and starts it in `restore()`; a non-zero exit code puts an `eips` message on screen for 5 s
-  (lines under 40 characters, for 600 px screens). Don't use `awk` in launch scripts (KOReader saw
-  it segfault on a Kindle 2024 at 5.20.2).
+  (lines under 40 characters, for 600 px screens). Don't use `awk` in launch scripts (it has
+  been seen to segfault on a Kindle 2024 at 5.20.2).
 - **Start-up log (0.32.1):** on the Kindle, `main()` logs `Panel::describe()` (FBInk's device name,
   id, platform, size, bpp, stride, rotation, touch quirks), `MemTotal`, and `start: <step> (N ms)`
   before fonts, reader, light and radios, first screen, touch, power listeners, the black flash and
@@ -316,10 +322,6 @@ Persistence rule: anything the user can change must survive restart/reinstall, s
   it (`llvm-objdump --mattr=+hwdiv-arm,+hwdiv,+vfp4`, so divides decode even in an A9-labelled ELF;
   mapping symbols keep data out), then `llvm-strip`s to `out/cindro3`. Zig's objcopy can't strip
   ARM ("unimplemented"). Without Homebrew llvm it links with `-s` and skips the check.
-- **KOReader is a reference, not a source:** its Kindle code (AGPL-3.0) documents device behaviour
-  (touch protocols, launcher hand-over, light ranges, Special Offers); write our own code from what
-  it shows, and credit it in `docs/DEVICES.md` / README. If its code is ever really needed, say so in
-  the docs.
 - **Long-press stillness** is looser than FreeInk's (59 design px vs 28) because Kindle fingertips drift;
   see `GestureThresholds::forDpi`.
 
@@ -331,7 +333,8 @@ stays down after a long press fires), use `down X Y`, several `move X Y` (100 ms
 instead of `hold`, which lifts immediately. Each script line is one loop turn; a frame is rendered at
 the start of the next turn, so end a script with a no-op `up` if you need the last screen drawn.
 Temporary `std::fprintf(stderr, "TRACE ...")` lines around `app.route(snap)` show which action fired.
-Script lines: `tap X Y`, `hold X Y`, `swipe left|right|up|down [X Y]`, `down/move/up`, plus `sleep` and
+Script lines: `press WORDS`, `longpress WORDS`, `tap X Y`, `hold X Y`, `swipe left|right|up|down [X Y]`,
+`down/move/up` (X and Y may be percentages: `tap 50% 90%`), plus `sleep` and
 `wake` (pretend the power service), `wakequiet` (wake *without* an event — the stranding bug), `settle`
 (readyToSuspend, no event — the pop-back bug), `wakebright N` / `wakesensor N` (wake with the Kindle's
 light at N, without / with a light sensor) and `wait MS` (time passes with no touch — e.g. to hit the 5 s
@@ -346,15 +349,35 @@ Every size is given in design pixels and scaled by real screen dpi, so it target
 Kindle (600×800 @167dpi up to Scribe 1860×2480). Keep new UI size-relative (use `P()`, `textLines()`,
 real screen width/height) — the goal is to morph/fill on every Kindle without per-device code.
 
+**It's checked, on every size (0.32.7).** `tests/check_models.py` (in `./build.sh test`; alone with
+`./build.sh models [NAME]`) walks `tests/models_script.txt` through the whole app on the seven screen sizes, at
+text sizes 0, 3 and 4, plus the reader in landscape and Open Dyslexic at the largest text.
+`src/layout_check.h` (simulator only, on with `CINDRO3_CHECK_LAYOUT=1`) prints a `layout:` line for text that's cut, overlapping or
+off the screen and for touch targets that are too small or cross. Add new screens to `models_script.txt`. A
+book's own words may be cut; the app's never. `CINDRO3_NO_FRAMES=1` saves no pictures. The tools for making
+things fit, all in `main.cpp`: `labelIn` / `fontThatFits` (one size smaller), `nameAndValue` (a setting's
+row), `fittedRowHeight` (a set number of rows), `drawLine` (wraps to 3 lines), `readerPanelFit()` (pages
+in the reader's panels: `State::panelPage`). Anything that adds a row to an open reader panel must re-measure
+`menuTop`. `UiFonts::installAtSize` caps wide fonts by the screen's width (`kSampleRoom`). `hiddenRows()` in
+`hardware.h`: rows under the frame (16 on the Paperwhite 2024); `drawMenu` centres Home's menu above them.
+Covers are cached as `art-WxH.pgm` (the most room they had, not their size), and small ones are enlarged
+(`enlarge()` in `covers.cpp`).
+
+**The carousel (0.32.9):** `carouselLayout()` measures each card from its cover (`measureCard`): fixed height
+(100 / 86 / 74% of 40% of the screen), width by the cover's shape, at most 3/4 of the screen's width (a wider
+one gets lower instead; never crop a cover). Side cards tuck at least `P(12)` behind the one in front, and are
+drawn and tapped only up to the middle of the screen (`carouselShown`), so a wide one can't come out on the
+other side. Load a card's cover with its `mostW` / `mostH`, or it's decoded and cached twice.
+
 ## Current state & roadmap
 
-0.32.3 (manifest): the AO3 Library and its indexer, Dashboard, End of Book, the reader (EPUB/TXT,
+0.32.9 (manifest): the AO3 Library and its indexer, Dashboard, End of Book, the reader (EPUB/TXT,
 contents, footnotes, Go to %, bookmarks, text settings, orientation, auto turn, status bar), PIN
 Lock, the pull-down pane, private sleep with the pixel-art wake scene, pixel-art icons and buttons,
 Pixelify Sans, and the built-in User Manual. Send to AvesO3 is planned, not built (see README).
 
-**Releases:** 0.32.2 (with 0.32.1) and 0.32.3 were published on 2026-12-31; the owner checked 0.32.2
-on their PW6 and it ran well. Still open: a 2021 Paperwhite 5 on firmware 5.16.7 showed "a flash, then
+**Releases:** 0.32.2 (with 0.32.1), 0.32.3 and 0.32.9 (with 0.32.4 to 0.32.8) were published on 2026-12-31;
+the owner has tried them on their PW6 and they run well. Still open: a 2021 Paperwhite 5 on firmware 5.16.7 showed "a flash, then
 a white screen" on 0.32.0. That tester may not be reachable, so any PW5's `cindro3.log` from the
 current version will do; the `start:` lines and any `screen: refresh ... failed` say
 where it stops (`docs/DEVICES.md` → "The Paperwhite 5 report"). Never write that a model works
@@ -385,7 +408,8 @@ back, so the Kindle's own library drops the title. (Not yet seen working on the 
 **Privacy (0.28.0):** deleting a book with PIN Lock on goes through the PIN pad in `Verify` mode
 with `state.pinDeletePath` set (`handlePinKey` wipes on `Verified`; the pad's Back, `lockApp` and the
 Settings PIN rows clear it, so a stale delete can never run). `Settings::offHome` (`off_home_N`)
-lists books taken off Recents; `buildCarousel` skips them (unless pinned) and `touchRecent` takes
+lists books taken off Recents; the carousel (`Settings::carouselBooks`, five books: pins, then recents,
+then the newest on the Kindle) skips them (unless pinned) and `touchRecent` takes
 a book back off the list. `Settings::hideHomeBooks` (`home_hide_books`) builds an empty carousel.
 The sleep title borrows `kPreviewSlot` for its double-size font (all 8 FreeInkUI slots are used).
 Tests: `tests/delete_pin_script.txt` (settings from `tests/make_pin_settings.py`, PIN 2468),
@@ -411,7 +435,8 @@ renderer cannot enlarge — asked to, it tiles garbage). `tests/pgm_brightness.p
 step; use 1 on dithered pictures.
 
 **AO3 Library settings (0.31.0):** `Settings::ao3Folder` ("" = whole Kindle), `neverIndex`
-(`never_index_N`, full paths), `hideFinished` (applied in `ao3Rebuild`), `autoIndex` (the
+(`never_index_N`, full paths), `hideFinished` and `explicitOnly` (`explicit_only`, the library menu's Explicit button;
+both applied in `ao3Shown`), `autoIndex` (the
 `ActionAo3Library` handler indexes first when coming from Home). `startIndexing()` picks the root
 and copies `neverIndex` into `Ao3Library::neverIndex` (skipped in `collect`). `Ao3Library` keeps
 `keptMarks_` — marks of books `begin()` dropped — saved in `marks.tsv` with the rest and given back

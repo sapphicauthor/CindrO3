@@ -142,6 +142,7 @@ struct Settings {
   std::vector<std::string> neverIndex;  // folders it skips (full paths)
   static constexpr size_t kMaxNeverIndex = 16;
   bool hideFinished = false;        // Finished fics left out of the AO3 Library's list
+  bool explicitOnly = false;        // the library menu's Explicit button: only fics rated Explicit are listed
   bool autoIndex = false;           // Index New Books each time the AO3 Library opens
   int homeBackground = 0;  // Raincloud: 0 the carousel book's cover, 1 a random picture, 2 the chosen picture, 3 none
   std::string homePicture;    // the chosen picture (Home background: Chosen picture)
@@ -152,8 +153,11 @@ struct Settings {
   std::string pinSalt, pinHash;
   std::vector<std::string> recent;     // recently opened books, newest first (kMaxRecent at most)
   static constexpr size_t kMaxRecent = 12;
+  static constexpr size_t kCarouselBooks = 5;  // the home carousel's books, pinned ones included
   std::vector<std::string> pinned;     // books kept at the front of the carousel (kMaxPinned at most)
-  static constexpr size_t kMaxPinned = 12;
+  static constexpr size_t kMaxPinned = kCarouselBooks;
+  // Up to 12 could be pinned before 0.32.5: any more than five are kept, and come up as others are unpinned.
+  static constexpr size_t kPinnedSaved = 12;
   // Books taken off Recents (a fic's menu > Remove from Recents): kept off the home carousel too,
   // even when they're among the newest books, until they're read again.
   std::vector<std::string> offHome;
@@ -178,6 +182,25 @@ struct Settings {
     }
     recent.insert(recent.begin(), book);
     if (recent.size() > kMaxRecent) recent.resize(kMaxRecent);
+  }
+
+  // The home carousel's books: the pinned ones, which stay, then the last ones opened, kCarouselBooks
+  // in all, so opening another pushes the oldest unpinned one off the end. `recent` remembers more than
+  // fit: when a book is deleted or taken off Recents, the last one pushed off comes back. Until there
+  // are that many, the newest books on the Kindle (`newest()`, only asked for then) fill the empty places.
+  template <typename Exists, typename Newest>
+  std::vector<std::string> carouselBooks(Exists exists, Newest newest) const {
+    std::vector<std::string> out;
+    const auto add = [&](const std::string& book) {
+      if (out.size() < kCarouselBooks && exists(book) && std::find(out.begin(), out.end(), book) == out.end() &&
+          (isPinned(book) || !isOffHome(book)))  // pinned is your choice: it stays
+        out.push_back(book);
+    };
+    for (const std::string& book : pinned) add(book);
+    for (const std::string& book : recent) add(book);
+    if (out.size() < kCarouselBooks)
+      for (const std::string& book : newest()) add(book);
+    return out;
   }
 
   bool isPinned(const std::string& book) const {
@@ -240,6 +263,7 @@ struct Settings {
     hideHomeBooks = file.getInt("home_hide_books", 0) != 0;
     ao3Folder = file.get("ao3_folder");
     hideFinished = file.getInt("hide_finished", 0) != 0;
+    explicitOnly = file.getInt("explicit_only", 0) != 0;
     autoIndex = file.getInt("auto_index", 0) != 0;
     neverIndex.clear();
     for (size_t i = 0; i < kMaxNeverIndex; ++i) {
@@ -258,7 +282,7 @@ struct Settings {
       if (!book.empty()) recent.push_back(book);
     }
     pinned.clear();
-    for (size_t i = 0; i < kMaxPinned; ++i) {
+    for (size_t i = 0; i < kPinnedSaved; ++i) {
       const std::string book = file.get("pinned_" + std::to_string(i));
       if (!book.empty()) pinned.push_back(book);
     }
@@ -304,6 +328,7 @@ struct Settings {
     file.setInt("home_hide_books", hideHomeBooks ? 1 : 0);
     file.set("ao3_folder", ao3Folder);
     file.setInt("hide_finished", hideFinished ? 1 : 0);
+    file.setInt("explicit_only", explicitOnly ? 1 : 0);
     file.setInt("auto_index", autoIndex ? 1 : 0);
     for (size_t i = 0; i < kMaxNeverIndex; ++i)
       file.set("never_index_" + std::to_string(i), i < neverIndex.size() ? neverIndex[i] : "");
@@ -316,7 +341,7 @@ struct Settings {
     for (size_t i = 0; i < kMaxRecent; ++i) file.set("recent_" + std::to_string(i), i < recent.size() ? recent[i] : "");
     for (size_t i = 0; i < kMaxOffHome; ++i)
       file.set("off_home_" + std::to_string(i), i < offHome.size() ? offHome[i] : "");
-    for (size_t i = 0; i < kMaxPinned; ++i) file.set("pinned_" + std::to_string(i), i < pinned.size() ? pinned[i] : "");
+    for (size_t i = 0; i < kPinnedSaved; ++i) file.set("pinned_" + std::to_string(i), i < pinned.size() ? pinned[i] : "");
     return file.save(path);
   }
 };

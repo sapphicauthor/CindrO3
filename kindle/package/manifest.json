@@ -4,7 +4,7 @@
     "name": "CindrO3",
     "author": "sapphicauthor",
     "description": "CindrO3: an AO3-focused e-reader for Kindle, a fork of AvesO3. An AO3 Library indexed from your fics, a Dashboard, an EPUB/TXT reader, PIN Lock and private sleep, the pull-down pane, and whimsical pixel art.",
-    "version": [0, 32, 3],
+    "version": [0, 32, 9],
     "dependencies": [],
     "supported_platforms": ["kindlehf"]
 }

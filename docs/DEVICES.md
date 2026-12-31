@@ -1,13 +1,13 @@
 # Kindle hardware reference (touch Paperwhites and base Kindles)
 
 What every touch Paperwhite and touch base Kindle is, what CindrO3 needs from it, and what stops
-CindrO3 running on it. Compiled 2026-12-20 (status as of 0.32.3) without test units: **the creator only
+CindrO3 running on it. Compiled 2026-12-20 (status as of 0.32.9) without test units: **the creator only
 has a Paperwhite 2024, so that is the only model CindrO3 has been tested on.** "Should run" below means
 research, build checks and the simulator say so, not that anyone has seen it. Sources are tagged:
 
 - **[FBInk]** `kindle/third_party/FBInk/fbink_device_id.c` (NiLuJe's device table, Nov 2026)
-- **[KOReader]** `frontend/device/kindle/device.lua`, `platform/kindle/koreader.sh`, koreader-base
-  `Makefile.defs` (Dec 2026)
+- **[Ref]** another open-source reader app's Kindle code, which runs on every Kindle below (Dec 2026).
+  Used as a reference only: none of its code is in CindrO3
 - **[Wiki]** en.wikipedia.org "Amazon Kindle" spec table; **[MR]** MobileRead wiki "Kindle Firmware" /
   "Kindle Serial Numbers" (snapshots from 2023–24); **[KM]** kindlemodding.org
 - **[?]** from memory or a single forum post: unverified, check a device log before relying on it
@@ -17,22 +17,24 @@ research, build checks and the simulator say so, not that anyone has seen it. So
 | Model (year) | FBInk name · codename · platform | Screen | Chip / core | Firmware ABI | Light | CindrO3 |
 |---|---|---|---|---|---|---|
 | Kindle Touch (2011) | Touch · Whitney · Yoshi | 600×800 @167 | i.MX508, Cortex-A8 [?] | stuck on 5.3.x [?] → `kindle5` soft-float | none | Out of scope (needs a third build; KPM unlikely there) |
-| Paperwhite 1 (2012) | PaperWhite · Celeste · Yoshime | 758×1024 @212 | i.MX508, Cortex-A8 [?] | stuck on 5.6.x [?] → `kindle5` | white; 0 is not off [KOReader] | Out of scope, as above |
+| Paperwhite 1 (2012) | PaperWhite · Celeste · Yoshime | 758×1024 @212 | i.MX508, Cortex-A8 [?] | stuck on 5.6.x [?] → `kindle5` | white; 0 is not off [Ref] | Out of scope, as above |
 | Paperwhite 2 (2013) | PaperWhite 2 · Pinot · Wario | 758×1024 @212 | i.MX6 SoloLite, A9 [Wiki] | 5.12.2.2 [MR] → `kindlepw2` | white; 0 is not off | Can't start: wrong ABI |
 | Kindle 7th gen (2014) | Basic · Bourbon · Wario | 600×800 @167 | i.MX6 SoloLite, A9 (iFixit teardown) | 5.12.2.2 [MR] → `kindlepw2` | **none** | Can't start: wrong ABI |
 | Voyage (2014; not a Paperwhite, same family) | Voyage · Icewine · Wario | 1072×1448 @300 | i.MX6 SoloLite, A9 (iFixit) | `kindlepw2` | white, light sensor | Can't start: wrong ABI |
 | Paperwhite 3 (2015) | PaperWhite 3 · Muscat · Wario | 1072×1448 @300 | i.MX6 family, A9 [?] | 5.16.2.1.1 [MR] → `kindlepw2` | white; 0 is not off | Can't start: wrong ABI |
 | Kindle 8th gen (2016) | Basic 2 · Eanab · Heisenberg | 600×800 @167 | i.MX6 family, A9 [?] | 5.16.2.1.1 [MR] → `kindlepw2` | **none** | Can't start: wrong ABI |
-| Paperwhite 4 (2018) | PaperWhite 4 · Moonshine · Rex | 1072×1448 @300 | **Cortex-A9, VFPv3** [KOReader] | 5.16.3+ → `kindlehf`; if kept older, `kindlepw2` | white | Should run: 0.32.0 likely crashed (A7 build), **fixed in 0.32.1**; no Warmth slider since 0.32.2. Untested |
+| Paperwhite 4 (2018) | PaperWhite 4 · Moonshine · Rex | 1072×1448 @300 | **Cortex-A9, VFPv3** [Ref] | 5.16.3+ → `kindlehf`; if kept older, `kindlepw2` | white | Should run: 0.32.0 likely crashed (A7 build), **fixed in 0.32.1**; no Warmth slider since 0.32.2. Untested |
 | Kindle 10th gen (2019) | Basic 3 · Jaeger · Rex | 600×800 @167 | A9 (Rex, as PW4) | as PW4 | white | Should run: 0.32.0 likely crashed, and touches never lifted, **both fixed in 0.32.1**; no Warmth slider since 0.32.2. Untested |
 | Paperwhite 5 (2021), Signature | PaperWhite 5 · Malbec · Bellatrix (MediaTek) | 1236×1648 @300 | MediaTek MT8110 [Wiki; PW5 U-Boot says "MT8110 BELLATRIX"] | 5.16.3+ → `kindlehf`; if kept older, `kindlepw2` | white + warm; Signature adds a light sensor | **Reported on 5.16.7: flash, then white screen** (see below) |
 | Kindle 11th gen (2022) | Basic 4 · Cava · Bellatrix | 1072×1448 @300 | MediaTek MT8113 [Wiki] | as PW5 | white | Should run on `kindlehf`; no Warmth slider since 0.32.2. Untested |
 | Kindle (2024) | Basic 5 · Rossini · Bellatrix | 1072×1448 @300 | MediaTek | `kindlehf` | white | Should run; no Warmth slider since 0.32.2. Untested |
-| Paperwhite 6 (2024), Signature | PaperWhite 6 · Sangria · Bellatrix4 | 1264×1680 shown, framebuffer 1272×1696 @300 | MediaTek | `kindlehf` (5.17+) | white + warm; Signature adds a light sensor | Works (the dev device) |
+| Paperwhite 6 (2024), Signature | PaperWhite 6 · Sangria · Bellatrix4 | 1264×1680 shown, framebuffer 1272×1696 @300 | MediaTek | `kindlehf` (5.17+) | white + warm; Signature adds a light sensor | **Works** (the test device; last tried with 0.32.9) |
 
 **Other families** (not researched in the same depth): the **Oasis 3** (2019), **Scribe** (2022, 2024,
 2025), **Colorsoft** (2024, 2026) and **Scribe Colorsoft** (2025) run hard-float firmware, so CindrO3
-should run there too; untested. The **Oasis 1** (2016) and **Oasis 2** (2017) can't start it: Amazon's
+should run there too; untested. Their screens, all 300 dpi: Oasis 3 1264×1680, Scribe 1 and 2 1860×2480,
+Scribe 3 and Scribe Colorsoft 1980×2640 [?], Colorsoft as the Paperwhite 6 [?] (the last two are from
+spec sheets and the family they belong to: check a device log). The **Oasis 1** (2016) and **Oasis 2** (2017) can't start it: Amazon's
 last firmware for them is 5.16.2.1.1 ([Amazon's update page](https://www.amazon.com/gp/help/customer/display.html?nodeId=GKMQC26VQQMM8XSW)
 for the Oasis 2, [MR] for both).
 
@@ -57,7 +59,7 @@ private) are in [MR] "Kindle Serial Numbers"; FBInk decodes them from `/proc/usi
   (`/lib/ld-linux-armhf.so.3`) doesn't exist, so the shell gives exit code 127.
 - KPM's platform names [KM]: `kindle` (older than K5), `kindle5`, `kindlepw2` ("PW2 and newer"),
   `kindlehf`. A package lists the ones it supports in `supported_platforms`.
-- KOReader's glibc ceilings [KOReader]: `kindlepw2` 2.12, `kindlehf` 2.20. CindrO3 targets 2.17 on hf.
+- glibc ceilings [Ref]: `kindlepw2` 2.12, `kindlehf` 2.20. CindrO3 targets 2.17 on hf.
   Zig 0.17.1 builds and links C++ for `arm-linux-gnueabi.2.12 -mcpu=cortex_a9`, so a `kindlepw2`
   build is possible with the current toolchain (checked on a test program, not on a device).
 
@@ -69,7 +71,7 @@ then a white screen and nothing else. Ruled out so far:
 - **ABI:** 5.16.7 is above 5.16.3.
 - **The divide instructions:** the PW5's MediaTek cores have hardware divide.
 - **The screen size:** sanitizer runs at 1236×1648 were clean.
-- **Raw framebuffer writes:** KOReader maps the same memory at offset 0 and draws there.
+- **Raw framebuffer writes:** mapping the same memory at offset 0 and drawing there works on it [Ref].
 - **The power state:** it starts `Awake`.
 
 What tells the cases apart:
@@ -87,13 +89,9 @@ Issue 4 below (a log line per start-up step, plus FBInk's view of the device, si
 answer this kind of report from the log alone. The first reporter may not be reachable, so a log from
 any PW5 on the current version would do.
 
-## How KOReader handles these models (reference review, 2026-12-20)
+## What each model needs, going by [Ref] (reviewed 2026-12-20)
 
-KOReader runs on every Kindle in the table, so its Kindle code is the best record of how they
-behave. CindrO3 uses it as a **reference only**: no KOReader code is copied (it is AGPL-3.0). What
-CindrO3 does with each finding:
-
-| KOReader does | Why (per KOReader) | CindrO3 |
+| What [Ref] does | Why | CindrO3 |
 |---|---|---|
 | Builds `kindlehf` for the Cortex-A9 (`-mtune=cortex-a9 -mfpu=neon`) | PW4 is an A9: VFPv3, no VFPv4 | Same since 0.32.1 (`-mcpu=cortex_a9`), with a build check |
 | Builds `kindlepw2` (A9, softfp, glibc 2.12) and `kindle` (A8) separately | Pre-5.16.3 firmware | Not yet (roadmap: soft-float build) |
@@ -119,9 +117,8 @@ Voyage, which only matters for a soft-float build); 7 and 8 are on the roadmap.
 
 ### 1. The `kindlehf` build targets the wrong CPU (PW4, Kindle 2019)
 
-`build.sh` compiles with `-mcpu=cortex_a7`. KOReader's `kindlehf` target is `-march=armv7-a
--mtune=cortex-a9 -mfpu=neon` "because we have to support the PW4, which runs on an A9, and that's
-VFPv3, and not VFPv4 (and that seems to matter)". The 0.32.0 binary contains **101 `sdiv` and 54
+`build.sh` compiles with `-mcpu=cortex_a7`. The PW4 runs on
+a Cortex-A9, which has VFPv3 and not VFPv4 [Ref]. The 0.32.0 binary contains **101 `sdiv` and 54
 `udiv`** instructions (counted with `llvm-objdump`). The Cortex-A9 has no hardware divide, so it gets
 SIGILL ("Illegal instruction") the first time one runs. This affects the Rex Kindles (PW4,
 Kindle 2019), not the MediaTek ones.
@@ -131,8 +128,7 @@ contains no `sdiv`/`udiv`/`vfma`.
 
 ### 2. "Snow protocol" touch: the Kindle 2019 never reports a finger lifting
 
-KOReader on the Kindle 2019 (its `KindleBasic3`): "This device doesn't emit ABS_MT_TRACKING_ID:-1
-events on contact lift, so we have to rely on contact lift detection via BTN_TOUCH:0". It also sends
+The Kindle 2019 sends no `ABS_MT_TRACKING_ID -1` when a finger lifts, only `BTN_TOUCH 0` [Ref]. It also sends
 no `ABS_MT_SLOT`, and some newer hardware revisions behave normally. `KindleInput::readTouch` ignores
 `BTN_TOUCH` on multi-touch panels, so on this Kindle the first touch never ends: no tap would ever
 register.
@@ -163,8 +159,7 @@ first frame), so a hang shows where it stopped.
 
 The pane always shows warmth (only PW5, PW6, Oasis 3, Scribe and Colorsoft have warm light) and a
 light slider (the 2014 and 2016 Kindles have no light). It always shows Bluetooth too (PW1–PW3 and
-the 2014/2016 Kindles have none). On PW1–PW3 and Voyage, light level 0 is not off [KOReader
-`canTurnFrontlightOff = no`].
+the 2014/2016 Kindles have none). On PW1–PW3 and Voyage, light level 0 is not off [Ref].
 
 **Fixed in 0.32.2:** `src/hardware.h` maps FBInk's model name to light / warm light / Bluetooth (an
 unknown model keeps every control); the pane hides what the Kindle lacks, and the light and radios
@@ -173,10 +168,9 @@ skip lipc writes for missing parts. On hard-float firmware this matters for warm
 
 ### 6. Firmware 5.17+ status bar
 
-KOReader stops the `statusbar` upstart job when `/etc/upstart/statusbar.conf` exists: "The KPP
-chrome status bar runs as a separate job, so disabling pillow doesn't stop it drawing over us
-(verified on PW6 @ 5.17.1.0.4 & 5.19.4.0.1; PW4 @ 5.18.1)". `launch.sh` should do the same and start
-it again in `restore()`.
+The status bar runs as a job of its own, so disabling pillow doesn't stop it drawing over apps (seen
+on a PW6 at 5.17.1.0.4 and 5.19.4.0.1, and a PW4 at 5.18.1 [Ref]). `launch.sh` should stop the
+`statusbar` upstart job when `/etc/upstart/statusbar.conf` exists, and start it again in `restore()`.
 
 ### 7. Memory on the oldest supported models
 
@@ -185,13 +179,22 @@ The PW1 and PW2 have 256 MB of RAM [?]. The book engine's large profile and its 
 
 ### 8. Smaller things
 
-- KOReader turns on MediaTek "fast mode" on the PW5 so the driver doesn't quietly turn fast refreshes
+- MediaTek "fast mode" can be turned on for the PW5 [Ref], so the driver doesn't quietly turn fast refreshes
   into slower REAGL ones (`_MTK_ToggleFastMode`): cosmetic.
-- 600×800 @167 dpi renders without errors, but the home screen is cramped: check layouts there.
+- 600×800 @167 dpi rendered without errors, but its screens were cramped and some text was cut off:
+  **fixed in 0.32.7** (see "Checked in the simulator").
 
 ## Checked in the simulator (no device)
 
-The host build at 1236×1648@300 (PW5), 1264×1680, 1072×1448, 758×1024@212, 600×800@167 and
+**Every screen, every size (0.32.7).** `kindle/tests/check_models.py` walks through the whole app by pressing
+its buttons, at the seven sizes the supported Kindles have: 600×800@167, 1072×1448, 1236×1648, 1264×1680,
+1272×1696, 1860×2480 and 1980×2640. It does so with the smallest, default and largest interface text, in
+landscape in the reader, and with the widest font there is to pick. It fails on text that's cut off, off the
+screen or over other text, on touch targets that are too small or cross each other, and on a home menu
+that isn't centred. It runs in every `./build.sh test`. It can't show what a real panel does: refreshes,
+ghosting, touch, or rows hidden under a frame (known only for the Paperwhite 6: 16 rows).
+
+**Start-up and memory (0.32.0).** The host build at 1236×1648@300 (PW5), 1264×1680, 1072×1448, 758×1024@212, 600×800@167 and
 1860×2480 starts and draws the home screen. A copy built with AddressSanitizer and UBSan ran ten
 test scripts (pane, reader, ao3, contents, power, pictures, picture_full, statusbar, end_of_book,
 bookmarks) at 1236×1648 and 600×800 with **no memory or undefined-behaviour errors**. So the PW5's
@@ -199,7 +202,7 @@ width (not a multiple of 8, unlike every other model) is not the problem.
 
 ## Testing without devices
 
-- Run the host test suite at each resolution in the table, under sanitizers, as part of `build.sh test`.
+- Run the walks above under sanitizers too (the sizes themselves are part of `build.sh test` since 0.32.7).
 - Fail the device build if the binary contains A9-illegal instructions (`llvm-objdump`).
 - Optional: a Linux VM (Docker/colima) with `qemu-arm -cpu cortex-a9` and Debian armhf/armel
   sysroots can run the ARM binaries in `--host` mode. That catches illegal instructions and loader

@@ -1,0 +1,173 @@
+press AO3 Library
+press Menu
+press Index New Books
+wait 500
+wait 500
+wait 500
+wait 500
+press Back to the AO3 Library
+swipe up 50% 60%
+swipe up 50% 60%
+swipe down 50% 40%
+press Menu
+press Sort: | Title
+press Longest First
+press Road Trip
+press Menu
+press Filtered
+press Back to the AO3 Library
+press Menu
+press Back to the Previous List
+press Menu
+press Sort & Filter
+press Fandom
+press Clockwork Saga
+press Relationship
+press Any
+press Character
+press Any
+press Title Starts
+press Q
+press Clear
+press Done
+press Author Starts
+press Done
+press Status
+press WIP
+press Done
+press Text or Tag
+press q
+press Done
+press Clear All
+press Text or Tag
+press a
+press p
+press p
+press r
+press e
+press n
+press t
+press i
+press c
+press e
+press Done
+press Apply
+longpress The Clockmaker's Apprentice
+press Mark as Favorite
+press Mark for Later
+press Show AO3 Page QR
+press Back
+press Book Status
+press Reading
+press Show Series
+press Back
+press Back to the AO3 Library
+press The Clockmaker's Apprentice
+tap 50% 50%
+press Text
+press More
+press Go to %
+press +10
+press Cancel
+tap 50% 50%
+press More
+press Bookmark This Page
+swipe down 50% 50%
+swipe left
+tap 50% 50%
+press More
+press Bookmarks
+longpress Chapter 1
+press No
+press Back to the Story
+tap 50% 50%
+press Contents
+swipe down 50% 50%
+swipe left
+swipe left
+swipe left
+swipe left
+swipe left
+swipe left
+swipe left
+swipe left
+swipe left
+swipe left
+swipe left
+swipe left
+swipe left
+swipe left
+press Series
+press Back
+press Home
+press Bookmarks
+longpress The Clockmaker
+press No
+press Home
+press Dashboard
+press WIPs
+press Recents
+longpress The Clockmaker's Apprentice
+press Delete
+press No
+press Back to the Dashboard
+press WIPs
+press Home
+swipe down 50% 0%
+press Night Mode
+press Night Mode
+swipe up 50% 50%
+press Settings
+press Interface Font
+press Back
+press Home Background
+press Choose Picture
+press Back
+press Set / Change PIN
+press 1
+press 2
+press Back
+press Reader
+press Reading Font
+press Back
+press Status Bar
+press Time Left
+press Back
+press Library
+press AO3 Folder
+press Longfic
+press Whole Kindle
+press Never Index
+press Done
+press User Manual
+swipe left
+tap 50% 50%
+press Contents
+swipe down 50% 50%
+tap 50% 50%
+press More
+press Go Home
+press AO3 Library
+press Menu
+press Browse All Files
+longpress Links
+press No
+press Links
+tap {0.7in} {0.7in}
+press Back to the Story
+tap 50% 50%
+press More
+press File Browser
+press Broken
+press OK
+press Back
+press Menu
+press Home
+press Settings
+press Display
+press Home Screen
+press Back
+sleep
+wake
+wait 1000
+up

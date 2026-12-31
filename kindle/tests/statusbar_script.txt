@@ -1,4 +1,4 @@
-tap 200 1288
+press Settings
 tap 636 225
 tap 300 400
 tap 300 528

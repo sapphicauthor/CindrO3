@@ -1,7 +1,9 @@
 // Tests the generated covers (src/gencover.h): the same book always gets the same picture.
 #include "gencover.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 static int failures = 0;
@@ -43,17 +45,36 @@ int main(int argc, char** argv) {
   // A series shares its style (and tones); its parts differ in the details.
   const CoverSeed p1 = coverSeed("One", "x", "11", "Gears Series", 1), p2 = coverSeed("Two", "x", "12", "Gears Series", 2);
   CHECK(p1.style == p2.style && p1.detail != p2.detail);
-  // Every style draws a picture of the right size with some light and some dark.
-  for (uint32_t style = 0; style < kGeneratedStyles; ++style) {
+  // Every seed draws a picture of the right size with some light and some dark, and no fractal (odd
+  // seeds) is mostly solid black.
+  for (uint32_t seed = 0; seed < 400; ++seed) {
     CoverSeed s;
-    s.style = style;
-    s.detail = 1234 + style;
+    s.style = seed;
+    s.detail = 1234 + seed * 7919;
     const Cover c = make(s, 90, 140);
     CHECK(c.width == 90 && c.height == 140 && c.gray.size() == 90u * 140u);
     uint8_t lo = 255, hi = 0;
     for (uint8_t v : c.gray) lo = std::min(lo, v), hi = std::max(hi, v);
-    CHECK(hi - lo > 60);
+    CHECK(hi - lo > 55);
+    if (seed & 1) CHECK(std::count(c.gray.begin(), c.gray.end(), lo) < 90 * 140 * 4 / 10);
   }
+  // An odd seed and the even one before it differ, and all six even styles still come up.
+  CoverSeed odd, even;
+  odd.style = 7, even.style = 6, odd.detail = even.detail = 5;
+  CHECK(make(odd).gray != make(even).gray);
+  std::vector<std::vector<uint8_t>> styles;
+  for (uint32_t k = 0; k < kGeneratedStyles; ++k) {
+    even.style = 2 * k;
+    styles.push_back(make(even).gray);
+    for (uint32_t j = 0; j < k; ++j) CHECK(styles[j] != styles[k]);
+  }
+  // A big picture is the same picture as a small one, not a different crop: shrunk, they nearly match.
+  odd.style = 3;
+  const Cover small = make(odd, 120, 180), big = make(odd, 960, 1440);
+  long off = 0;
+  for (int y = 0; y < 180; ++y)
+    for (int x = 0; x < 120; ++x) off += std::abs(small.gray[y * 120 + x] - big.gray[y * 8 * 960 + x * 8]);
+  CHECK(off / (120 * 180) < 20);
   if (failures) {
     std::printf("gencover: %d failure(s)\n", failures);
     return 1;

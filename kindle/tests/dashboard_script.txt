@@ -1,4 +1,4 @@
-tap 200 988
+press AO3 Library
 tap 636 1629
 tap 318 1514
 wait 500
@@ -8,5 +8,5 @@ hold 900 110
 tap 300 456
 tap 636 1623
 tap 636 1629
-tap 636 1620
-tap 200 1088
+tap 954 1620
+press Dashboard

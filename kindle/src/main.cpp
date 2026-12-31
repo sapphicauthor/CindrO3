@@ -56,12 +56,14 @@ extern "C" {
 #include "pin_lock.h"
 #ifdef CINDRO3_KINDLE
 #include "kindle_input.h"
+#else
+#include "layout_check.h"
 #endif
 
 namespace ui = freeink::ui;
 // Hit targets per screen, and action handlers. FreeInkUI silently drops a handler past the limit (an
 // overflow once broke the carousel, Back and Exit), so the limits are roomy and main() checks them.
-using App = ui::FreeInkApp<160, 96>;  // (small text on a big Kindle: many cards, each with pills)
+using App = ui::FreeInkApp<256, 96>;  // (small text on a big Kindle: many cards, each with pills)
 using cindro3::P;
 
 namespace {
@@ -118,6 +120,7 @@ enum : ui::ActionId {
   ActionAo3Pill,       // value = row * 8 + pill (a fandom or tag on a card)
   ActionAo3Pane,       // open the AO3 Library's menu pane
   ActionAo3PaneClose,  // a tap above it
+  ActionAo3Explicit,   // the pane's Explicit button: only fics rated Explicit, on or off
   ActionGoHome,        // straight to the home screen
   ActionNoticeOk,      // close a notice
   ActionManual,        // Settings > User Manual
@@ -165,7 +168,6 @@ constexpr ui::FontId kStatusSlot = 4;   // the reader's status line
 constexpr ui::FontId kSquareSlot = 5;   // the AO3 square's letters (smaller than small, to fit its quarters)
 constexpr ui::FontId kCardTitleSlot = 6;  // AO3 Library titles: bold, at the small text's size
 constexpr ui::FontId kKeypadSlot = 7;     // the PIN pad's digits: big and bold, as a phone's keypad
-constexpr int kCarouselMax = 12;        // most books shown on the home carousel
 
 // One row of the table of contents: a title, the chapter (spine index) to jump to, and its depth.
 struct TocRow {
@@ -278,6 +280,7 @@ struct State {
   int pagesSinceFull = 0;
   int readerPanel = 0;     // the reader menu: 0 toolbar, 1 Text, 2 More, 3 Contents
   int tocPage = 0;         // the Contents panel's page
+  int panelPage = 0;       // the Text or More panel's page (when its rows don't all fit)
   int pendingScrub = -1;   // a place picked on the progress track (permille), jumped to when the finger lifts
   int autoTurn = 0;        // auto turn pages: index into kAutoTurnRates (0 = off)
   uint32_t lastAutoTurnMs = 0;
@@ -383,14 +386,27 @@ ui::TextStyle textStyle(ui::FontId font, ui::TextAlign align = ui::TextAlign::Le
   return s;
 }
 
+// A line of text across the screen, going on over up to two more when it doesn't fit on one (big text,
+// a small Kindle), so nothing it says is lost.
 void drawLine(App::ScreenType& screen, const char* text, ui::FontId font) {
-  const ui::Rect r = screen.takeTop(static_cast<int16_t>(screen.target().lineHeight(font) + 6));
-  screen.target().text(r, text, textStyle(font));
+  ui::TextStyle st = textStyle(font);
+  st.maxLines = 3;
+  const int16_t h = std::max<int16_t>(screen.target().lineHeight(font),
+                                      ui::measureWrappedText(screen.target(), text, st, screen.body().width).height);
+  screen.target().text(screen.takeTop(static_cast<int16_t>(h + 6)), text, st);
 }
 
 // A one-line header across the full width (like AvesO3's screens), then Lyra's side margins.
 void headerAndMargins(App::ScreenType& screen, const char* title) {
-  screen.header(title);
+  const ui::ThemeTokens& theme = screen.theme();
+  const int room = screen.body().width - 2 * theme.headerSidePadding;
+  ui::HeaderProps props;
+  props.title = title;
+  props.borderEdges = ui::EdgeBottom;
+  props.titleText = theme.titleText;
+  props.titleText.align = theme.headerTitleAlign;
+  if (screen.target().measureText(props.titleText.font, title, props.titleText).width > room) props.titleText.font = kCardTitleSlot;
+  screen.header(props);
   const int16_t m = P(20);  // Lyra contentSidePadding
   screen.setContentMargin(ui::Insets{static_cast<int16_t>(screen.theme().headerHeight + P(16)), m, m, m});
 }
@@ -403,7 +419,39 @@ void textIn(ui::DisplayTarget& target, ui::Rect band, const std::string& text, u
               textStyle(font, align));
 }
 
+// `font`, or the size below it when `text` doesn't fit `width` on one line (or `height`): a button's or a
+// setting's name in smaller letters says more than one cut off with "...".
+ui::FontId fontThatFits(const ui::DisplayTarget& t, const std::string& text, int width, ui::FontId font, int height = 32767) {
+  if (t.measureText(font, text.c_str(), textStyle(font)).width <= width && t.lineHeight(font) <= height) return font;
+  return font == ui::FONT_SLOT_TITLE ? kCardTitleSlot : font == ui::FONT_SLOT_BODY ? ui::FONT_SLOT_SMALL : font;
+}
+
+// As textIn(), for names (buttons, tabs, settings): smaller when they don't fit.
+void labelIn(ui::DisplayTarget& t, ui::Rect band, const std::string& text, ui::FontId font,
+             ui::TextAlign align = ui::TextAlign::Left) {
+  textIn(t, band, text, fontThatFits(t, text, band.width, font, band.height), align);
+}
+
+// A setting's row: its name on the left, its value (small) on the right. The value gets the width it
+// needs, up to half, and the name all the rest.
+void nameAndValue(ui::DisplayTarget& t, ui::Rect row, const std::string& name, const std::string& value,
+                  ui::FontId font = ui::FONT_SLOT_BODY) {
+  const int need = value.empty() ? 0 : t.measureText(ui::FONT_SLOT_SMALL, value.c_str(), textStyle(ui::FONT_SLOT_SMALL)).width;
+  const int gap = value.empty() ? 0 : P(12), nameNeeds = t.measureText(font, name.c_str(), textStyle(font)).width;
+  const int valueW = std::min(need, std::max(row.width / 2, row.width - nameNeeds - gap));
+  labelIn(t, ui::Rect{row.x, row.y, static_cast<int16_t>(row.width - valueW - gap), row.height}, name, font);
+  if (valueW > 0)
+    textIn(t, ui::Rect{static_cast<int16_t>(row.right() - valueW), row.y, static_cast<int16_t>(valueW), row.height}, value,
+           ui::FONT_SLOT_SMALL, ui::TextAlign::Right);
+}
+
 int16_t listRowHeight() { return cindro3::fitText(54, cindro3::textLines().body, 16); }
+
+// For a screen with a fixed number of rows (it can't go on to a next page): the usual row height, or
+// lower if that's what it takes for all of them to fit in `room`.
+int16_t fittedRowHeight(int room, int rows) {
+  return static_cast<int16_t>(std::min<int>(listRowHeight(), room / std::max(1, rows)));
+}
 
 int rowsPerPage(int16_t height) {
   const int rows = height / listRowHeight();
@@ -535,8 +583,7 @@ std::string displayTitle(const State& state, const std::string& book) {
   return name;
 }
 
-// Books for the carousel: the recent ones first, then the newest others from the Library (its top
-// folder and the folders inside it).
+// Every book in the Library (its top folder and the folders inside it), with its date.
 void collectBooks(const std::string& dir, int depth, std::vector<std::pair<long, std::string>>& out) {
   DIR* d = opendir(dir.c_str());
   if (!d) return;
@@ -556,27 +603,21 @@ void collectBooks(const std::string& dir, int depth, std::vector<std::pair<long,
   closedir(d);
 }
 
+// The home carousel: your pinned books and the last ones you opened (Settings::carouselBooks).
 void buildCarousel(State& state) {
   state.carousel.clear();
   if (state.settings.hideHomeBooks) {  // privacy: Settings > Books on Home: Hidden
     state.carouselAt = 0;
     return;
   }
-  const auto add = [&](const std::string& book) {
-    if (fileExists(book) && std::find(state.carousel.begin(), state.carousel.end(), book) == state.carousel.end() &&
-        (state.settings.isPinned(book) || !state.settings.isOffHome(book))) {  // pinned is your choice: it stays
-      state.carousel.push_back(book);
-    }
-  };
-  for (const std::string& book : state.settings.pinned) add(book);  // pinned books stay at the front
-  for (const std::string& book : state.settings.recent) add(book);  // then the recently opened
-  std::vector<std::pair<long, std::string>> found;
-  collectBooks(state.booksRoot, 0, found);
-  std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-  for (const auto& book : found) {  // then the newest in the Library, up to the cap
-    if (state.carousel.size() >= kCarouselMax) break;
-    add(book.second);
-  }
+  state.carousel = state.settings.carouselBooks([](const std::string& book) { return fileExists(book); }, [&] {
+    std::vector<std::pair<long, std::string>> found;
+    collectBooks(state.booksRoot, 0, found);
+    std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    std::vector<std::string> newest;
+    for (const auto& book : found) newest.push_back(book.second);
+    return newest;
+  });
   if (state.carouselAt >= static_cast<int>(state.carousel.size())) state.carouselAt = 0;
 }
 
@@ -646,14 +687,21 @@ void ensureAo3(State& state) {
   state.ao3Loaded = true;
 }
 
-// The fics shown: the index through Sort & Filter (ao3_query.h).
-void ao3Rebuild(State& state) {
-  state.ao3Rows = cindro3::ao3View(state.ao3, state.ao3Filter);
-  if (state.settings.hideFinished)  // Settings > Library > Hide Finished Fics
-    state.ao3Rows.erase(std::remove_if(state.ao3Rows.begin(), state.ao3Rows.end(),
-                                       [&](size_t i) { return state.ao3.entries[i].status == cindro3::kFinished; }),
-                        state.ao3Rows.end());
+// The fics a filter shows: the index through Sort & Filter (ao3_query.h), then through Hide Finished Fics
+// (Settings > Library) and the library menu's Explicit button.
+std::vector<size_t> ao3Shown(const State& state, const cindro3::Ao3Filter& filter) {
+  std::vector<size_t> rows = cindro3::ao3View(state.ao3, filter);
+  rows.erase(std::remove_if(rows.begin(), rows.end(),
+                            [&](size_t i) {
+                              const cindro3::Ao3Entry& e = state.ao3.entries[i];
+                              return (state.settings.hideFinished && e.status == cindro3::kFinished) ||
+                                     (state.settings.explicitOnly && e.fic.rating != 'E');
+                            }),
+             rows.end());
+  return rows;
 }
+
+void ao3Rebuild(State& state) { state.ao3Rows = ao3Shown(state, state.ao3Filter); }
 
 void go(State& state, Page page);
 
@@ -748,6 +796,9 @@ void wipeBook(State& state, const std::string& book) {
 
 // Pins or unpins a book, saves, and rebuilds the carousel, keeping the same book centred.
 void togglePinCarousel(State& state, const std::string& book) {
+  auto& pinned = state.settings.pinned;
+  if (pinned.size() >= cindro3::Settings::kMaxPinned && !state.settings.isPinned(book))  // pins whose file is gone don't count
+    pinned.erase(std::remove_if(pinned.begin(), pinned.end(), [](const std::string& p) { return !fileExists(p); }), pinned.end());
   state.settings.togglePin(book);
   state.settings.save();
   const std::string centred = state.carousel.empty() ? "" : state.carousel[static_cast<size_t>(state.carouselAt)];
@@ -930,35 +981,6 @@ std::string bookmarkChapter(const cindro3::Bookmark& b) {
   return !b.chapterTitle.empty() ? b.chapterTitle : "Chapter " + std::to_string(b.chapter + 1);
 }
 
-// Home, carousel theme: the book's title, its cover in the middle with its neighbours tucked behind
-// on both sides, then the menu with icons.
-struct CarouselLayout {
-  ui::Rect slot[5];  // offsets -2..2 (index 2 = the middle)
-  int16_t top = 0, bottom = 0;
-};
-
-CarouselLayout carouselLayout(int16_t screenW, int16_t top, int16_t middleH) {
-  CarouselLayout l;
-  const int16_t middleW = static_cast<int16_t>(middleH * 2 / 3);
-  const int16_t sideRoom = static_cast<int16_t>((screenW - middleW) / 2 - P(16));
-  const int16_t show1 = static_cast<int16_t>(sideRoom * 55 / 100), show2 = static_cast<int16_t>(sideRoom - show1);
-  const int16_t h1 = static_cast<int16_t>(middleH * 86 / 100), h2 = static_cast<int16_t>(middleH * 74 / 100);
-  const int16_t w1 = static_cast<int16_t>(h1 * 2 / 3), w2 = static_cast<int16_t>(h2 * 2 / 3);
-  const int16_t cy = static_cast<int16_t>(top + middleH / 2);
-  const int16_t midX = static_cast<int16_t>((screenW - middleW) / 2);
-  l.slot[2] = ui::Rect{midX, top, middleW, middleH};
-  // Left side: the outer edges show; the rest is behind the next cover in.
-  l.slot[1] = ui::Rect{static_cast<int16_t>(midX - show1), static_cast<int16_t>(cy - h1 / 2), w1, h1};
-  l.slot[0] = ui::Rect{static_cast<int16_t>(midX - show1 - show2), static_cast<int16_t>(cy - h2 / 2), w2, h2};
-  // Right side, mirrored.
-  const int16_t midRight = static_cast<int16_t>(midX + middleW);
-  l.slot[3] = ui::Rect{static_cast<int16_t>(midRight + show1 - w1), static_cast<int16_t>(cy - h1 / 2), w1, h1};
-  l.slot[4] = ui::Rect{static_cast<int16_t>(midRight + show1 + show2 - w2), static_cast<int16_t>(cy - h2 / 2), w2, h2};
-  l.top = top;
-  l.bottom = static_cast<int16_t>(top + middleH);
-  return l;
-}
-
 // A book's generated cover (gencover.h), the same every time: seeded by its AO3 work id (and series)
 // when it's in the AO3 Library, else its title and author. Kept with the real covers.
 const cindro3::Cover& generatedCoverFor(State& state, const std::string& book, int16_t width, int16_t height,
@@ -1039,10 +1061,87 @@ const std::vector<uint8_t>* homeBackground(State& state) {
   return &state.homeBg;
 }
 
-void drawCover(State& state, const std::string& book, ui::Rect slot, bool middle) {
+// The frame round every cover in the carousel. The middle one's is no different: it stands out by its
+// size and by being in front.
+int16_t coverBorder() { return cindro3::screenScale().line(2); }
+
+// Home, carousel theme: the book's title, its cover in the middle with its neighbours tucked behind
+// on both sides, then the menu with icons.
+struct CarouselCard {
+  std::string book;              // "" where there are too few books to fill the place
+  ui::Rect slot;                 // where the card is, frame and all
+  int16_t mostW = 0, mostH = 0;  // the most its cover may take (without the frame)
+};
+struct CarouselLayout {
+  CarouselCard card[5];  // offsets -2..2 (index 2 = the middle)
+  int16_t bottom = 0;
+};
+
+// How big a card is: as tall as its place, and as wide as its cover's own shape makes it, so no cover is
+// cropped or gets white bars. Only a cover too wide for `mostW` makes a lower card, so that all of it
+// shows. A book without a cover picture gets a 2:3 card.
+void measureCard(State& state, CarouselCard& c, int mostW, int height) {
+  const int16_t frame = static_cast<int16_t>(2 * coverBorder());
+  c.mostW = static_cast<int16_t>(mostW - frame);
+  c.mostH = static_cast<int16_t>(height - frame);
+  c.slot.width = static_cast<int16_t>(height * 2 / 3);
+  c.slot.height = static_cast<int16_t>(height);
+  if (c.book.empty()) return;
+  if (const cindro3::Cover* cover = coverFor(state, c.book, c.mostW, c.mostH)) {
+    c.slot.width = std::max<int16_t>(static_cast<int16_t>(cover->width + frame), P(40));  // (wide enough to tap)
+    c.slot.height = static_cast<int16_t>(cover->height + frame);
+  }
+}
+
+CarouselLayout carouselLayout(State& state, int16_t top, int16_t middleH) {
+  CarouselLayout l;
+  const int W = state.panel->width(), cy = top + middleH / 2, mostW = W * 3 / 4;
+  const int tuck = P(12);  // how much of a card is behind the one in front, at least
+  l.bottom = static_cast<int16_t>(top + middleH);
+  for (int offset = -2; offset <= 2; ++offset) {
+    const int at = carouselBook(state, offset);
+    if (at >= 0) l.card[offset + 2].book = state.carousel[static_cast<size_t>(at)];
+  }
+  CarouselCard& middle = l.card[2];
+  measureCard(state, middle, mostW, middleH);
+  middle.slot.x = static_cast<int16_t>((W - middle.slot.width) / 2);
+  middle.slot.y = static_cast<int16_t>(cy - middle.slot.height / 2);
+  // The others are a little lower the further out they are. Their outer edges show; the rest is behind the
+  // next card in.
+  const int sideRoom = (W - middle.slot.width) / 2 - P(16);
+  for (int side : {-1, 1}) {
+    int edge = side < 0 ? middle.slot.x : middle.slot.right(), room = sideRoom;
+    for (int ring : {1, 2}) {
+      CarouselCard& c = l.card[2 + ring * side];
+      if (c.book.empty()) continue;
+      const int size = ring == 1 ? 86 : 74;  // % of the middle one's
+      measureCard(state, c, mostW * size / 100, middle.slot.height * size / 100);
+      const int shows = std::min<int>(ring == 1 ? sideRoom * 55 / 100 : room, c.slot.width - tuck);
+      edge += side * shows;
+      room -= shows;
+      c.slot.x = static_cast<int16_t>(side < 0 ? edge : edge - c.slot.width);
+      c.slot.y = static_cast<int16_t>(cy - c.slot.height / 2);
+    }
+  }
+  return l;
+}
+
+// The part of a card that can show: a wide one beside the middle could come out again on the other side,
+// so it ends at the middle of the screen, behind the card in front.
+ui::Rect carouselShown(const State& state, const ui::Rect& slot, int offset) {
+  const int half = state.panel->width() / 2;
+  const int left = offset > 0 ? std::max<int>(slot.x, half) : slot.x;
+  const int right = offset < 0 ? std::min<int>(slot.right(), half) : slot.right();
+  return ui::Rect{static_cast<int16_t>(left), slot.y, static_cast<int16_t>(std::max(0, right - left)), slot.height};
+}
+
+void drawCover(State& state, const CarouselCard& card, int offset) {
   ui::DisplayTarget& t = *state.target;
-  const int16_t border = cindro3::screenScale().line(middle ? 3 : 2);
-  const uint8_t radius = static_cast<uint8_t>(P(middle ? 8 : 5));
+  const std::string& book = card.book;
+  const ui::Rect slot = card.slot;
+  const bool middle = offset == 0;
+  const int16_t border = coverBorder();
+  const uint8_t radius = static_cast<uint8_t>(P(5));
   // A filled dot in the top-right corner marks a pinned book (drawn last, over the cover art).
   const bool pinned = state.settings.isPinned(book);
   auto drawPin = [&]() {
@@ -1053,24 +1152,25 @@ void drawCover(State& state, const std::string& book, ui::Rect slot, bool middle
            ui::Paint::solid(ui::Color::Black), static_cast<uint8_t>(s / 2));
   };
   // A white card (hides what's behind), then the picture or the title.
-  const int16_t pad = middle ? P(6) : 0;
+  const ui::Rect wholeScreen = t.clipRect(), shown = carouselShown(state, slot, offset);
+  t.setClipRect(shown);
   t.fill(slot, ui::Paint::solid(ui::Color::Black), radius);
-  const ui::Rect inner{static_cast<int16_t>(slot.x + border), static_cast<int16_t>(slot.y + border),
-                       static_cast<int16_t>(slot.width - 2 * border), static_cast<int16_t>(slot.height - 2 * border)};
-  t.fill(inner, ui::Paint::solid(ui::Color::White), static_cast<uint8_t>(radius > border ? radius - border : 0));
-  const ui::Rect art{static_cast<int16_t>(inner.x + pad), static_cast<int16_t>(inner.y + pad),
-                     static_cast<int16_t>(inner.width - 2 * pad), static_cast<int16_t>(inner.height - 2 * pad)};
-  if (const cindro3::Cover* c = coverFor(state, book, art.width, art.height)) {
+  const ui::Rect art{static_cast<int16_t>(slot.x + border), static_cast<int16_t>(slot.y + border),
+                     static_cast<int16_t>(slot.width - 2 * border), static_cast<int16_t>(slot.height - 2 * border)};
+  t.fill(art, ui::Paint::solid(ui::Color::White), static_cast<uint8_t>(radius > border ? radius - border : 0));
+  if (const cindro3::Cover* c = coverFor(state, book, card.mostW, card.mostH)) {
     cindro3::drawGray(state.panel->buffer(), state.panel->width(), state.panel->height(), state.panel->rowBytes(), *c,
-                     art.x + (art.width - c->width) / 2, art.y + (art.height - c->height) / 2);
+                     art.x + (art.width - c->width) / 2, art.y + (art.height - c->height) / 2, shown.x, shown.right());
     drawPin();
+    t.setClipRect(wholeScreen);
     return;
   }
   // No cover picture: its own generated art (gencover.h), the title in bold near the top and the
   // author near the bottom, each on a little white plate so they read over the art.
   std::string author;
   const cindro3::Cover& g = generatedCoverFor(state, book, art.width, art.height, &author);
-  cindro3::drawGray(state.panel->buffer(), state.panel->width(), state.panel->height(), state.panel->rowBytes(), g, art.x, art.y);
+  cindro3::drawGray(state.panel->buffer(), state.panel->width(), state.panel->height(), state.panel->rowBytes(), g, art.x, art.y,
+                   shown.x, shown.right());
   const auto plate = [&](const std::string& text, ui::FontId font, int lines, bool top) {
     if (text.empty()) return;
     ui::TextStyle st = textStyle(font, ui::TextAlign::Center);
@@ -1085,9 +1185,17 @@ void drawCover(State& state, const std::string& book, ui::Rect slot, bool middle
     t.text(ui::Rect{static_cast<int16_t>(box.x + P(6)), static_cast<int16_t>(box.y + P(4)), static_cast<int16_t>(box.width - 2 * P(6)), th},
            text.c_str(), st);
   };
-  plate(displayTitle(state, book), middle ? ui::FONT_SLOT_TITLE : kCardTitleSlot, middle ? 3 : 2, true);
+  // The middle one's title is big, unless a word of it is too wide for that (it would break in two).
+  const std::string title = displayTitle(state, book);
+  const int titleW = art.width - 2 * P(10) - 2 * P(6);
+  bool big = middle;
+  std::istringstream words(title);
+  for (std::string word; words >> word;)
+    if (t.measureText(ui::FONT_SLOT_TITLE, word.c_str(), textStyle(ui::FONT_SLOT_TITLE)).width > titleW) big = false;
+  plate(title, big ? ui::FONT_SLOT_TITLE : kCardTitleSlot, middle ? 3 : 2, true);
   plate(author, ui::FONT_SLOT_SMALL, 1, false);
   drawPin();
+  t.setClipRect(wholeScreen);
 }
 
 struct MenuItem {
@@ -1096,17 +1204,26 @@ struct MenuItem {
   ui::ActionId action;
 };
 
-void drawMenu(App::ScreenType& screen, State& state, int16_t left, const MenuItem* items, int count) {
+// The home screen's menu, in the middle of the screen: as wide as its longest item, its icons in a column.
+// (A tap anywhere in an item's row counts.)
+// It sits in the middle of the space from `top` down to the bottom of the screen: as far from what's
+// above it as from the screen's edge.
+void drawMenu(App::ScreenType& screen, State& state, const MenuItem* items, int count, int top) {
   ui::DisplayTarget& t = *state.target;
-  const int16_t rowH = cindro3::fitText(64, cindro3::textLines().body, 30);
+  const int bottom = state.panel->height() - cindro3::hiddenRows(state.panel->width(), state.panel->height());
+  const int16_t rowH = static_cast<int16_t>(std::min<int>(cindro3::fitText(64, cindro3::textLines().body, 30), (bottom - top) / count));
+  const int first = top + (bottom - top - rowH * count) / 2;
   const int16_t iconSize = static_cast<int16_t>(cindro3::textLines().body);  // pixel art: a full line, so its pixels read
+  int widest = 0;
+  for (int i = 0; i < count; ++i)
+    widest = std::max<int>(widest, t.measureText(ui::FONT_SLOT_BODY, items[i].label, textStyle(ui::FONT_SLOT_BODY)).width);
+  const int16_t left = static_cast<int16_t>(std::max<int>(screen.body().x, (state.panel->width() - iconSize - P(16) - widest) / 2));
   for (int i = 0; i < count; ++i) {
-    const ui::Rect row = screen.takeTop(rowH);
-    const ui::Rect hit{left, row.y, static_cast<int16_t>(row.x + row.width - left), row.height};
-    screen.frame().hit(hit, items[i].action);
+    const ui::Rect row{screen.body().x, static_cast<int16_t>(first + rowH * i), screen.body().width, rowH};
+    screen.frame().hit(row, items[i].action);
     cindro3::drawIcon(t, items[i].icon, left, static_cast<int16_t>(row.y + (rowH - iconSize) / 2), iconSize);
-    textIn(t, ui::Rect{static_cast<int16_t>(left + iconSize + P(16)), row.y, row.width, rowH}, items[i].label,
-           ui::FONT_SLOT_BODY);
+    textIn(t, ui::Rect{static_cast<int16_t>(left + iconSize + P(16)), row.y, static_cast<int16_t>(widest), rowH},
+           items[i].label, ui::FONT_SLOT_BODY);
   }
 }
 
@@ -1137,25 +1254,18 @@ constexpr int kHomeMenuCount = static_cast<int>(sizeof(kHomeMenu) / sizeof(kHome
 
 void carouselHome(App::ScreenType& screen, State& state) {
   ui::DisplayTarget& t = *state.target;
-  const int16_t W = static_cast<int16_t>(state.panel->width()), H = static_cast<int16_t>(state.panel->height());
   drawBattery(state);
   screen.setContentMargin(ui::Insets{P(48), P(20), P(20), P(20)});
 
   // The covers: about 40% of the screen's height, the outer ones first so the inner ones overlap.
-  // (Measured first: loading the middle cover also reads the book's title and author.)
+  // (Measured first: loading the covers also reads the books' titles and authors.)
   const int16_t titleH = static_cast<int16_t>(t.lineHeight(ui::FONT_SLOT_TITLE) + P(6));
   const int16_t subH = static_cast<int16_t>(t.lineHeight(ui::FONT_SLOT_SMALL) + P(14));
-  const CarouselLayout layout = carouselLayout(W, static_cast<int16_t>(P(48) + titleH + subH + P(8)),
-                                               static_cast<int16_t>(H * 40 / 100));
+  const CarouselLayout layout = carouselLayout(state, static_cast<int16_t>(P(48) + titleH + subH + P(8)),
+                                               static_cast<int16_t>(state.panel->height() * 40 / 100));
 
   // The middle book's title and author (or how to add books).
   const bool empty = state.carousel.empty();
-  if (!empty) {
-    const ui::Rect& m = layout.slot[2];
-    const int16_t inset = static_cast<int16_t>(cindro3::screenScale().line(3) + P(6));
-    coverFor(state, state.carousel[static_cast<size_t>(state.carouselAt)], static_cast<int16_t>(m.width - 2 * inset),
-             static_cast<int16_t>(m.height - 2 * inset));
-  }
   const std::string& middle = empty ? std::string() : state.carousel[static_cast<size_t>(state.carouselAt)];
   const cindro3::BookProgress progress = empty ? cindro3::BookProgress() : progressOf(state, middle);
   const ui::Rect titleRow = screen.takeTop(titleH);
@@ -1172,23 +1282,20 @@ void carouselHome(App::ScreenType& screen, State& state) {
     for (int side : {-1, 1}) {
       const int offset = ring * side;
       if (ring == 0 && side == 1) continue;
-      const int at = carouselBook(state, offset);
-      if (at < 0) continue;
-      drawCover(state, state.carousel[static_cast<size_t>(at)], layout.slot[offset + 2], ring == 0);
+      const CarouselCard& card = layout.card[offset + 2];
+      if (card.book.empty()) continue;
+      drawCover(state, card, offset);
       // Accept a long press too (tap opens/centres; long press pins) — route() drops a long press
       // on a tap-only hit, which is why pinning did nothing before.
-      screen.frame().hit(layout.slot[offset + 2], ActionCarousel, static_cast<int16_t>(offset),
+      screen.frame().hit(carouselShown(state, card.slot, offset), ActionCarousel, static_cast<int16_t>(offset),
                          ui::InputDefault | ui::InputLongPress);
     }
   }
   if (empty) {  // an empty card in the middle that opens the Library
-    t.fill(layout.slot[2], ui::Paint::dither(ui::Color::LightGray), static_cast<uint8_t>(P(8)));
-    screen.frame().hit(layout.slot[2], ActionLibrary);
+    t.fill(layout.card[2].slot, ui::Paint::dither(ui::Color::LightGray), static_cast<uint8_t>(P(5)));
+    screen.frame().hit(layout.card[2].slot, ActionLibrary);
   }
-  screen.takeTop(static_cast<int16_t>(layout.bottom - subRow.y - subRow.height + P(30)));
-
-  // The menu, lined up with the outer covers.
-  drawMenu(screen, state, static_cast<int16_t>(layout.slot[0].x + P(6)), kHomeMenu, kHomeMenuCount);
+  drawMenu(screen, state, kHomeMenu, kHomeMenuCount, layout.bottom);
 }
 
 void listHome(App::ScreenType& screen, State& state) {
@@ -1197,9 +1304,8 @@ void listHome(App::ScreenType& screen, State& state) {
     const std::string& book = state.carousel[0];
     drawLine(screen, "Continue Reading", ui::FONT_SLOT_SMALL);
     pixelButton(screen, displayTitle(state, book).c_str(), ActionCarousel, 0);
-    screen.spacer(P(20));
   }
-  drawMenu(screen, state, static_cast<int16_t>(screen.body().x), kHomeMenu, kHomeMenuCount);
+  drawMenu(screen, state, kHomeMenu, kHomeMenuCount, screen.body().y);
 }
 
 void homeScreen(App::ScreenType& screen, void* user) {
@@ -1329,11 +1435,10 @@ void bookmarksScreen(App::ScreenType& screen, void* user) {
   pixelButton(screen, "Back to the Story", ActionBack, 0, ui::StateNormal, ui::LayoutAnchor::Bottom);
   screen.spacer(P(9), ui::LayoutAnchor::Bottom);
   const int total = static_cast<int>(state.bookmarks.size());
-  const ui::Rect noteRow = screen.takeTop(static_cast<int16_t>(t.lineHeight(ui::FONT_SLOT_SMALL) + P(8)));
-  t.text(noteRow,
-         total == 0 ? "No bookmarks yet. In a book, open the reader menu's More tab and tap Bookmark This Page."
-                    : "Tap to jump there, long-press to delete.",
-         textStyle(ui::FONT_SLOT_SMALL));
+  drawLine(screen,
+           total == 0 ? "No bookmarks yet. In a book, open the reader menu's More tab and tap Bookmark This Page."
+                      : "Tap to jump there, long-press to delete.",
+           ui::FONT_SLOT_SMALL);
   const int16_t rowH = bookmarkRowHeight();
   const int16_t iconSize = static_cast<int16_t>(cindro3::textLines().body);  // pixel art: a full line, so its pixels read
   const int16_t labelW = P(150);
@@ -1405,7 +1510,8 @@ void boxButton(App::ScreenType& screen, ui::DisplayTarget& t, ui::Rect r, const 
   outlineBox(t, r, on, cindro3::screenScale().line(1.5), P(6));
   ui::TextStyle st = textStyle(font, ui::TextAlign::Center);
   st.color = on ? ui::Color::White : ui::Color::Black;
-  const int16_t h = static_cast<int16_t>(t.lineHeight(font));
+  st.font = fontThatFits(t, label, r.width - 2 * P(8), font, r.height);
+  const int16_t h = static_cast<int16_t>(t.lineHeight(st.font));
   t.text(ui::Rect{r.x, static_cast<int16_t>(r.y + (r.height - h) / 2), r.width, h}, label, st);
   screen.frame().hit(r, action, value);
 }
@@ -1574,12 +1680,12 @@ std::string withCommas(long n) {
 }
 
 // "Chapters: 5/?   Words: 23,456   Updated: 2024-05-01", as AvesO3's.
-std::string ao3MetaLine(const cindro3::Ao3Fic& b) {
+std::string ao3MetaLine(const cindro3::Ao3Fic& b, bool label = true) {
   const int total = b.chaptersTotal > 0 ? b.chaptersTotal : (b.complete && b.chapters > 0 ? b.chapters : 0);
   std::string s = "Chapters: " + std::to_string(b.chapters) + "/" + (total > 0 ? std::to_string(total) : "?") +
                   "   Words: " + withCommas(b.words);
-  if (!b.updated.empty()) s += "   Updated: " + b.updated;
-  else if (!b.published.empty()) s += "   Published: " + b.published;
+  if (!b.updated.empty()) s += (label ? "   Updated: " : "   ") + b.updated;
+  else if (!b.published.empty()) s += (label ? "   Published: " : "   ") + b.published;
   return s;
 }
 
@@ -1617,6 +1723,30 @@ int ao3SquareSize() { return ao3TitleRowHeight(); }
 int ao3PillHeight() { return cindro3::textLines().small + P(2); }
 constexpr int kCardTop = 4, kCardRowGap = 4, kCardPillGap = 4, kCardSummaryGap = 2, kCardBottom = 6;  // design px
 
+// A card's last line: a fic's chapters, words and date, or another book's chapters, words and kind of
+// file. The date goes without its "Updated:" when that's what makes it fit; big text on a small Kindle
+// can still need a second line.
+std::string ao3CardLastLine(State& state, const cindro3::Ao3Entry& e, int16_t width) {
+  const cindro3::Ao3Fic& b = e.fic;
+  if (e.kind == cindro3::Ao3Entry::Fic) {
+    const std::string full = ao3MetaLine(b);
+    const int needs = state.target->measureText(ui::FONT_SLOT_SMALL, full.c_str(), textStyle(ui::FONT_SLOT_SMALL)).width;
+    return needs <= width ? full : ao3MetaLine(b, false);
+  }
+  const std::string format = cindro3::Ao3Library::bookFormat(b.path);
+  if (e.kind == cindro3::Ao3Entry::Failed) return format + "  \xC2\xB7  " + e.failure;  // "DRM-protected", "can't be opened (...)"
+  std::string s;
+  if (b.chapters > 0 || b.words > 0)
+    s = "Chapters: " + std::to_string(b.chapters) + "   Words: " + withCommas(b.words) + "   ";
+  return s + (format == "TXT" ? std::string("TXT") : format + " (not AO3)");
+}
+
+ui::TextStyle ao3LastLineStyle() {
+  ui::TextStyle st = textStyle(ui::FONT_SLOT_SMALL);
+  st.maxLines = 2;
+  return st;
+}
+
 int16_t ao3CardHeight(State& state, const cindro3::Ao3Entry& e, int16_t width) {
   // Measuring the summary's wrap is the slow part, so heights are remembered (per font and width).
   const std::string key = state.settings.uiFont + "@" + std::to_string(width) + "/" + std::to_string(state.settings.uiTextSize);
@@ -1626,12 +1756,12 @@ int16_t ao3CardHeight(State& state, const cindro3::Ao3Entry& e, int16_t width) {
   }
   const auto it = state.ao3CardHeights.find(e.fic.path);
   if (it != state.ao3CardHeights.end()) return it->second;
-  const cindro3::TextLines& l = cindro3::textLines();
   int h = P(kCardTop) + ao3TitleRowHeight() + P(kCardRowGap);  // the square, title and author
   if (!e.fic.fandom().empty() || !e.fic.tags.empty()) h += ao3PillHeight() + P(kCardPillGap);  // the pills
   const int16_t sum = ao3SummaryHeight(state, e.fic, width);
   if (sum > 0) h += sum + P(kCardSummaryGap);
-  h += l.small + P(kCardBottom);  // chapters, words, date
+  h += ui::measureWrappedText(*state.target, ao3CardLastLine(state, e, width).c_str(), ao3LastLineStyle(), width).height +
+       P(kCardBottom);  // chapters, words, date
   return state.ao3CardHeights[e.fic.path] = static_cast<int16_t>(h);
 }
 
@@ -1711,21 +1841,9 @@ void drawAo3Card(State& state, ui::Rect card, const cindro3::Ao3Entry& e, App::S
     t.text(ui::Rect{card.x, y, card.width, sumH}, ao3SummaryText(b).c_str(), ao3SummaryStyle());
     y = static_cast<int16_t>(y + sumH + P(kCardSummaryGap));
   }
-  std::string meta;
-  if (fic) {
-    meta = ao3MetaLine(b);
-  } else {
-    // Its chapters and words like a fic's, then what kind of file it is.
-    const std::string format = cindro3::Ao3Library::bookFormat(b.path);
-    if (e.kind == cindro3::Ao3Entry::Failed) {
-      meta = format + "  \xC2\xB7  " + e.failure;  // "DRM-protected", "can't be opened (...)"
-    } else {
-      if (b.chapters > 0 || b.words > 0)
-        meta = "Chapters: " + std::to_string(b.chapters) + "   Words: " + withCommas(b.words) + "   ";
-      meta += format == "TXT" ? std::string("TXT") : format + " (not AO3)";
-    }
-  }
-  t.text(ui::Rect{card.x, y, card.width, l.small}, meta.c_str(), textStyle(ui::FONT_SLOT_SMALL));
+  const std::string last = ao3CardLastLine(state, e, card.width);
+  t.text(ui::Rect{card.x, y, card.width, ui::measureWrappedText(t, last.c_str(), ao3LastLineStyle(), card.width).height},
+         last.c_str(), ao3LastLineStyle());
   const int16_t rule = cindro3::screenScale().line(1);
   t.fill(ui::Rect{card.x, static_cast<int16_t>(card.y + card.height - rule), card.width, rule}, ui::Paint::solid(ui::Color::Black));
 }
@@ -1744,9 +1862,11 @@ void dropButton(App::ScreenType& screen, ui::DisplayTarget& t, ui::Rect r, const
   boxButton(screen, t, r, "", action, 0, on);
   ui::TextStyle st = textStyle(ui::FONT_SLOT_SMALL, ui::TextAlign::Center);
   st.color = on ? ui::Color::White : ui::Color::Black;
-  t.text(ui::Rect{static_cast<int16_t>(r.x + P(8)), static_cast<int16_t>(r.y + (r.height - small) / 2),
-                  static_cast<int16_t>(tx - r.x - P(14)), small},
-         label, st);
+  const int16_t room = static_cast<int16_t>(tx - r.x - P(14));
+  // "Sort: Longest First" is just "Longest First" where there isn't room for both.
+  const char* value = std::strstr(label, ": ");
+  if (value && t.measureText(ui::FONT_SLOT_SMALL, label, st).width > room) label = value + 2;
+  t.text(ui::Rect{static_cast<int16_t>(r.x + P(8)), static_cast<int16_t>(r.y + (r.height - small) / 2), room, small}, label, st);
   downTriangle(t, tx, ty, tw, on ? ui::Color::White : ui::Color::Black);
 }
 
@@ -1790,6 +1910,8 @@ void ao3LibraryScreen(App::ScreenType& screen, void* user) {
   state.ao3View = area.height;
   state.ao3Scroll = cindro3::scrollClamp(tops, state.ao3View, state.ao3Scroll);
   int firstShown = 0, lastShown = 0;  // the first and last fic whose title shows, from 1
+  const ui::Rect wholeScreen = t.clipRect();
+  t.setClipRect(ui::Rect{0, area.y, W, area.height});  // a cut-off card's text stops at the window's edge
   for (int i = static_cast<int>(cindro3::rowAt(tops, state.ao3Scroll)); i < total; ++i) {
     const int top = tops[static_cast<size_t>(i)] - state.ao3Scroll;
     if (top >= area.height) break;
@@ -1806,7 +1928,9 @@ void ao3LibraryScreen(App::ScreenType& screen, void* user) {
                          ui::InputDefault | ui::InputLongPress);
     drawAo3Card(state, card, e, covered ? nullptr : &screen, i, area);
   }
-  // What the cut-off cards drew past the window goes, before the status line and the handle.
+  t.setClipRect(wholeScreen);
+  // The squares and covers aren't clipped: what they drew past the window goes, before the status line
+  // and the handle.
   t.fill(ui::Rect{0, 0, W, area.y}, ui::Paint::solid(ui::Color::White));
   t.fill(ui::Rect{0, static_cast<int16_t>(area.y + area.height), W, static_cast<int16_t>(H - area.y - area.height)},
          ui::Paint::solid(ui::Color::White));
@@ -1832,25 +1956,43 @@ void ao3LibraryScreen(App::ScreenType& screen, void* user) {
   const char* choice = cindro3::ao3SortChoiceLabel(f);
   const std::string sortName = *choice ? choice : cindro3::ao3SortLabel(f.sort);
   std::string note;
-  if (all == 0) note = "Nothing yet: open the Menu and tap Index New Books.";
-  else if (total == 0) note = "None match the filter.";
-  else if (f.filtering()) note = std::to_string(total) + " of " + std::to_string(all) + " Books";
+  if (all == 0) note = "No Books Yet";
+  else if (total == 0) note = f.filtering() || !state.settings.explicitOnly ? "None match the filter." : "None are rated Explicit.";
+  else if (f.filtering() || state.settings.explicitOnly) note = std::to_string(total) + " of " + std::to_string(all) + " Books";
   else note = std::to_string(all) + (all == 1 ? " Book" : " Books");
   if (firstShown && cindro3::scrollEnd(tops, state.ao3View) > 0)
     note += "  \xC2\xB7  " + std::to_string(firstShown) +
             (lastShown > firstShown ? " to " + std::to_string(lastShown) : std::string());
-  if (all > 0) note += "  \xC2\xB7  " + sortName + (f.filtering() ? "  \xC2\xB7  Filtered" : "");
+  std::string marks = f.filtering() ? "  \xC2\xB7  Filtered" : "";
+  if (state.settings.explicitOnly) marks += "  \xC2\xB7  Explicit";
   if (!f.fandom.empty()) note = f.fandom + "  \xC2\xB7  " + note;  // (the header used to name it)
+  if (all > 0) {
+    // The sort is the first to go when there isn't room for everything (the Menu shows it too).
+    const std::string sorted = note + "  \xC2\xB7  " + sortName + marks;
+    note = t.measureText(ui::FONT_SLOT_SMALL, sorted.c_str(), textStyle(ui::FONT_SLOT_SMALL)).width <= noteRow.width ? sorted : note + marks;
+  }
   textIn(t, noteRow, note, ui::FONT_SLOT_SMALL);
+  if (all == 0) {  // nothing indexed yet: how to start, in the middle of the empty list
+    ui::TextStyle st = textStyle(ui::FONT_SLOT_BODY, ui::TextAlign::Center);
+    st.maxLines = 4;
+    t.text(area, "Open the Menu below and tap Index New Books to find your fics.", st);
+  }
 
   const int16_t line = cindro3::screenScale().line(2), m = P(20), gap = P(12), rowH = screen.theme().rowHeight;
 
-  // The menu pane, up from the bottom: Sort and Sort & Filter, Index New Books and Browse All
-  // Files, then Home (and Back to the previous list after tapping a tag). A tap above it closes it.
+  // The menu pane, up from the bottom: Sort and Sort & Filter, Index New Books and Browse All Files, then
+  // Explicit (black while it's on) and Home. After tapping a tag there's Back to the Previous List too, in
+  // a row above, so the rest stay where they are. A tap above the pane closes it.
   if (pane) {
     const bool history = !state.ao3History.empty();
+    const int16_t half = static_cast<int16_t>((W - 2 * m - gap) / 2);
+    // Two buttons share a row, or get one each where a wide font's words don't fit half of it.
+    const auto fitsHalf = [&](const char* s) {
+      return t.measureText(ui::FONT_SLOT_SMALL, s, textStyle(ui::FONT_SLOT_SMALL)).width <= half - 2 * P(8);
+    };
+    const bool stacked = !fitsHalf("Index New Books") || !fitsHalf("Browse All Files");
     const int16_t titleH = static_cast<int16_t>(t.lineHeight(ui::FONT_SLOT_TITLE) + P(16));
-    const int16_t paneH = static_cast<int16_t>(P(16) + titleH + 3 * (rowH + gap) + P(10));
+    const int16_t paneH = static_cast<int16_t>(P(16) + titleH + ((history ? 4 : 3) + (stacked ? 1 : 0)) * (rowH + gap) + P(10));
     const ui::Rect box{0, static_cast<int16_t>(H - paneH), W, paneH};
     screen.frame().hit(ui::Rect{0, 0, W, box.y}, ActionAo3PaneClose);
     t.fill(box, ui::Paint::solid(ui::Color::White));
@@ -1858,7 +2000,6 @@ void ao3LibraryScreen(App::ScreenType& screen, void* user) {
     textIn(t, ui::Rect{m, static_cast<int16_t>(box.y + P(16)), static_cast<int16_t>(W - 2 * m), titleH}, "AO3 Library menu",
            ui::FONT_SLOT_TITLE);
     int16_t y = static_cast<int16_t>(box.y + P(16) + titleH);
-    const int16_t half = static_cast<int16_t>((W - 2 * m - gap) / 2);
     const auto pair = [&](const char* a, ui::ActionId aa, bool aOn, const char* b, ui::ActionId ba, bool bOn, bool drops) {
       const ui::Rect ra{m, y, half, rowH}, rb{static_cast<int16_t>(m + half + gap), y, half, rowH};
       if (drops) {
@@ -1870,11 +2011,22 @@ void ao3LibraryScreen(App::ScreenType& screen, void* user) {
       }
       y = static_cast<int16_t>(y + rowH + gap);
     };
+    if (history) {
+      boxButton(screen, t, ui::Rect{m, y, static_cast<int16_t>(W - 2 * m), rowH}, "Back to the Previous List", ActionBack);
+      y = static_cast<int16_t>(y + rowH + gap);
+    }
     pair(("Sort: " + sortName).c_str(), ActionAo3SortMenu, false, f.filtering() ? "Filtered" : "Sort & Filter",
          ActionAo3Filter, f.filtering(), true);
-    pair("Index New Books", ActionAo3Index, false, "Browse All Files", ActionAo3Files, false, false);
-    if (history) pair("Back to the Previous List", ActionBack, false, "Home", ActionGoHome, false, false);
-    else boxButton(screen, t, ui::Rect{m, y, static_cast<int16_t>(W - 2 * m), rowH}, "Home", ActionGoHome);
+    if (stacked) {
+      const int16_t full = static_cast<int16_t>(W - 2 * m);
+      boxButton(screen, t, ui::Rect{m, y, full, rowH}, "Index New Books", ActionAo3Index);
+      y = static_cast<int16_t>(y + rowH + gap);
+      boxButton(screen, t, ui::Rect{m, y, full, rowH}, "Browse All Files", ActionAo3Files);
+      y = static_cast<int16_t>(y + rowH + gap);
+    } else {
+      pair("Index New Books", ActionAo3Index, false, "Browse All Files", ActionAo3Files, false, false);
+    }
+    pair("Explicit", ActionAo3Explicit, state.settings.explicitOnly, "Home", ActionGoHome, false, false);
   }
 
   // The open Sort drop-down, over the list: tap a choice, or anywhere else to close it.
@@ -1949,12 +2101,13 @@ void ao3IndexingScreen(App::ScreenType& screen, void* user) {
     if (!failed.empty()) {
       screen.spacer(P(14));
       drawLine(screen, "Couldn't Be Opened:", ui::FONT_SLOT_BODY);
-      for (size_t i = 0; i < failed.size() && i < 10; ++i) {
+      size_t shown = 0;  // up to 10, and no more than fit with the "And more" line after them
+      for (size_t i = 0; i < failed.size() && i < 10 && screen.body().height >= 5 * (cindro3::textLines().small + 6); ++i, ++shown) {
         const std::string& p = failed[i]->fic.path;
         const std::string name = p.substr(p.rfind('/') + 1) + "  \xE2\x80\x94  " + failed[i]->failure;
         drawLine(screen, name.c_str(), ui::FONT_SLOT_SMALL);
       }
-      if (failed.size() > 10) drawLine(screen, "(And more: see cindro3/ao3/failures.log.)", ui::FONT_SLOT_SMALL);
+      if (failed.size() > shown) drawLine(screen, "(And more: see cindro3/ao3/failures.log.)", ui::FONT_SLOT_SMALL);
     }
   }
 }
@@ -1974,20 +2127,17 @@ std::string shortened(const std::string& s, size_t max = 24) {
 
 // A settings-style row: the name on the left, its value on the right, and (when it has one to
 // clear) a × button at the end. Dimmed rows can't be tapped.
-void filterRow(App::ScreenType& screen, State& state, int id, const char* name, const std::string& value,
+void filterRow(App::ScreenType& screen, State& state, int16_t rowH, int id, const char* name, const std::string& value,
                bool clearable, bool dimmed = false) {
   ui::DisplayTarget& t = *state.target;
-  const int16_t rowH = listRowHeight(), rule = cindro3::screenScale().line(1);
+  const int16_t rule = cindro3::screenScale().line(1);
   const ui::Rect row = screen.takeTop(rowH);
   const int16_t xW = clearable ? rowH : 0;
   const ui::Rect main{row.x, row.y, static_cast<int16_t>(row.width - xW), rowH};
   if (!dimmed) screen.frame().hit(main, ActionAo3FilterRow, static_cast<int16_t>(id));
   // Names in the bold header font, as AvesO3's sheet (UI_12 bold); "Clear All" plain.
-  textIn(t, ui::Rect{row.x, row.y, static_cast<int16_t>(main.width / 2), rowH}, name,
-         id == FrClearAll ? ui::FONT_SLOT_BODY : ui::FONT_SLOT_TITLE);
-  if (!value.empty())
-    textIn(t, ui::Rect{static_cast<int16_t>(row.x + main.width / 2), row.y, static_cast<int16_t>(main.width / 2 - P(10)), rowH},
-           value, ui::FONT_SLOT_SMALL, ui::TextAlign::Right);
+  nameAndValue(t, ui::Rect{row.x, row.y, static_cast<int16_t>(main.width - P(10)), rowH}, name, value,
+               id == FrClearAll ? ui::FONT_SLOT_BODY : ui::FONT_SLOT_TITLE);
   if (clearable) {
     const int16_t s = static_cast<int16_t>(rowH - P(16));
     const ui::Rect x{static_cast<int16_t>(row.x + row.width - xW + (xW - s) / 2), static_cast<int16_t>(row.y + (rowH - s) / 2), s, s};
@@ -2015,25 +2165,26 @@ void ao3FilterScreen(App::ScreenType& screen, void* user) {
   pixelButton(screen, "Apply", ActionAo3Apply, 0, ui::StateNormal, ui::LayoutAnchor::Bottom);
   screen.spacer(P(9), ui::LayoutAnchor::Bottom);
   // How many fics these choices would show, before you apply them.
-  const size_t shows = cindro3::ao3View(state.ao3, p).size(), all = state.ao3.entries.size();
+  const size_t shows = ao3Shown(state, p).size(), all = state.ao3.entries.size();
   char note[96];
   std::snprintf(note, sizeof(note), "Shows %zu of %zu books. Nothing changes until Apply.", shows, all);
   drawLine(screen, note, ui::FONT_SLOT_SMALL);
   screen.spacer(P(6));
   const auto anyOr = [](const std::string& s) { return s.empty() ? std::string("Any") : shortened(s); };
-  filterRow(screen, state, FrClearAll, "Clear All", "", false);
-  filterRow(screen, state, FrFandom, "Fandom", anyOr(p.fandom), !p.fandom.empty());
-  filterRow(screen, state, FrRelationship, "Relationship", p.relationshipNone ? "None" : anyOr(p.relationship),
+  const int16_t rowH = fittedRowHeight(screen.body().height, p.tag.empty() ? 10 : 11);
+  filterRow(screen, state, rowH, FrClearAll, "Clear All", "", false);
+  filterRow(screen, state, rowH, FrFandom, "Fandom", anyOr(p.fandom), !p.fandom.empty());
+  filterRow(screen, state, rowH, FrRelationship, "Relationship", p.relationshipNone ? "None" : anyOr(p.relationship),
             !p.relationship.empty() || p.relationshipNone, p.fandom.empty());
-  filterRow(screen, state, FrCharacter, "Character", anyOr(p.character), !p.character.empty());
-  filterRow(screen, state, FrTitle, "Title Starts", cindro3::formatInitialMask(p.titleInitials), p.titleInitials != 0);
-  filterRow(screen, state, FrAuthor, "Author Starts", cindro3::formatInitialMask(p.authorInitials), p.authorInitials != 0);
+  filterRow(screen, state, rowH, FrCharacter, "Character", anyOr(p.character), !p.character.empty());
+  filterRow(screen, state, rowH, FrTitle, "Title Starts", cindro3::formatInitialMask(p.titleInitials), p.titleInitials != 0);
+  filterRow(screen, state, rowH, FrAuthor, "Author Starts", cindro3::formatInitialMask(p.authorInitials), p.authorInitials != 0);
   const int ticks = p.statusTicks();
-  filterRow(screen, state, FrStatus, "Status", ticks == 0 ? "Any" : std::to_string(ticks) + " on", ticks != 0);
-  filterRow(screen, state, FrText, "Text or Tag", anyOr(p.text), !p.text.empty());
-  if (!p.tag.empty()) filterRow(screen, state, FrTag, "Tag", shortened(p.tag), true);  // from tapping a tag
-  filterRow(screen, state, FrSort, "Sort By", cindro3::ao3SortLabel(p.sort), false);
-  filterRow(screen, state, FrOrder, "Order", p.ascending ? "Ascending" : "Descending", false);
+  filterRow(screen, state, rowH, FrStatus, "Status", ticks == 0 ? "Any" : std::to_string(ticks) + " on", ticks != 0);
+  filterRow(screen, state, rowH, FrText, "Text or Tag", anyOr(p.text), !p.text.empty());
+  if (!p.tag.empty()) filterRow(screen, state, rowH, FrTag, "Tag", shortened(p.tag), true);  // from tapping a tag
+  filterRow(screen, state, rowH, FrSort, "Sort By", cindro3::ao3SortLabel(p.sort), false);
+  filterRow(screen, state, rowH, FrOrder, "Order", p.ascending ? "Ascending" : "Descending", false);
 }
 
 // The fandom (or relationship) picker: "Any", then each name with how many fics have it.
@@ -2143,7 +2294,7 @@ void ao3StatusFilterScreen(App::ScreenType& screen, void* user) {
   screen.spacer(P(9), ui::LayoutAnchor::Bottom);
   drawLine(screen, "Inside a group, any tick is enough.", ui::FONT_SLOT_SMALL);
   drawLine(screen, "Combine: match every ticked group (All), or just one (Any).", ui::FONT_SLOT_SMALL);
-  const int16_t rowH = listRowHeight(), rule = cindro3::screenScale().line(1);
+  const int16_t rowH = fittedRowHeight(screen.body().height, kStatusTickCount), rule = cindro3::screenScale().line(1);
   const int16_t box = static_cast<int16_t>(cindro3::textLines().body * 4 / 5);
   for (int i = 0; i < kStatusTickCount; ++i) {
     const ui::Rect row = screen.takeTop(rowH);
@@ -2246,8 +2397,6 @@ void ao3BookScreen(App::ScreenType& screen, void* user) {
   }
   drawLine(screen, (state.ao3BookNote.empty() ? "by " + e->fic.author : state.ao3BookNote).c_str(), ui::FONT_SLOT_SMALL);
   screen.spacer(P(6));
-  const int16_t rowH = listRowHeight(), rule = cindro3::screenScale().line(1);
-  // AvesO3's order: Favorite, Status, For Later, Reindex, Delete.
   // AvesO3's order: Favorite, Status, For Later, AO3 page QR, Series, Reindex, Delete (the QR and
   // Series rows only when the fic has a work id / a series).
   std::vector<BookRow> order = {BrFavorite, BrStatus, BrLater};
@@ -2258,6 +2407,7 @@ void ao3BookScreen(App::ScreenType& screen, void* user) {
                          state.settings.recent.end();
   if (state.ao3BookReturn == Page::Dashboard && inRecents) order.push_back(BrRemoveRecent);
   order.insert(order.end(), {BrReindex, BrDelete});
+  const int16_t rowH = fittedRowHeight(screen.body().height, static_cast<int>(order.size())), rule = cindro3::screenScale().line(1);
   const int laterAt = state.ao3.laterPosition(state.ao3BookPath);
   for (BookRow i : order) {
     const ui::Rect row = screen.takeTop(rowH);
@@ -2267,7 +2417,8 @@ void ao3BookScreen(App::ScreenType& screen, void* user) {
                         : i == BrRemoveRecent ? "Remove from Recents"
                         : laterAt ? "Remove from Later List" : "Mark for Later";
     if (i == BrStatus) label += std::string(": ") + cindro3::ao3StatusLabel(e->status);
-    textIn(t, ui::Rect{row.x, row.y, static_cast<int16_t>(row.width - rowH * 2), rowH}, label, ui::FONT_SLOT_BODY);
+    const int side = i == BrLater || i == BrFavorite ? rowH * 2 : 0;  // the count or heart at the right
+    labelIn(t, ui::Rect{row.x, row.y, static_cast<int16_t>(row.width - side), rowH}, label, ui::FONT_SLOT_BODY);
     if (i == BrLater)  // how full the queue is, as AvesO3's "3/10"
       textIn(t, ui::Rect{static_cast<int16_t>(row.x + row.width - rowH * 2), row.y, static_cast<int16_t>(rowH * 2), rowH},
              std::to_string(state.ao3.later.size()) + "/" + std::to_string(cindro3::Ao3Library::kLaterMax), ui::FONT_SLOT_SMALL,
@@ -2321,7 +2472,10 @@ void drawQrCode(App::ScreenType& screen, const std::string& url, const char* cap
   }
   const ui::Rect body = screen.body();
   const int quiet = 4, cells = qr.size + 2 * quiet;  // a white margin of 4 modules, as QR codes need
-  const int side = std::min<int>(body.width, body.height - cindro3::textLines().small * 3) * 4 / 5;
+  ui::TextStyle st = textStyle(ui::FONT_SLOT_SMALL, ui::TextAlign::Center);
+  st.maxLines = 6;
+  const int16_t captionH = ui::measureWrappedText(t, caption, st, body.width).height;
+  const int side = std::min<int>(body.width, body.height - captionH - P(36)) * 4 / 5;
   const int px = std::max(2, side / cells), size = px * cells;
   const int16_t x0 = static_cast<int16_t>(body.x + (body.width - size) / 2), y0 = static_cast<int16_t>(body.y + P(20));
   t.fill(ui::Rect{x0, y0, static_cast<int16_t>(size), static_cast<int16_t>(size)}, ui::Paint::solid(ui::Color::White));
@@ -2331,10 +2485,7 @@ void drawQrCode(App::ScreenType& screen, const std::string& url, const char* cap
         t.fill(ui::Rect{static_cast<int16_t>(x0 + (x + quiet) * px), static_cast<int16_t>(y0 + (y + quiet) * px),
                         static_cast<int16_t>(px), static_cast<int16_t>(px)},
                ui::Paint::solid(ui::Color::Black));
-  ui::TextStyle st = textStyle(ui::FONT_SLOT_SMALL, ui::TextAlign::Center);
-  st.maxLines = 3;
-  t.text(ui::Rect{body.x, static_cast<int16_t>(y0 + size + P(16)), body.width, static_cast<int16_t>(cindro3::textLines().small * 3)},
-         caption, st);
+  t.text(ui::Rect{body.x, static_cast<int16_t>(y0 + size + P(16)), body.width, captionH}, caption, st);
 }
 
 // A link in a book to the web (the Kindle can't open it while CindrO3 has the screen): its address
@@ -2517,6 +2668,7 @@ void handleAo3FilterRow(const ui::ActionEvent& event, void* user) {
 // --- The Dashboard (AvesO3's RecentBooksActivity: For Later, New Chapters, WIPs, Recents) ------
 
 const char* const kDashTabs[] = {"For Later", "New Chapters", "WIPs", "Recents"};
+const char* const kDashTabsShort[] = {"Later", "New", "WIPs", "Recents"};
 const char* const kDashEmpty[] = {"No books marked for later. Long-press a fic in the AO3 Library and tap Mark for Later.",
                                   "No fics with new chapters.", "No WIPs waiting for a chapter.", "No recent books yet."};
 constexpr int kDashTabCount = 4;
@@ -2565,12 +2717,31 @@ void dashboardScreen(App::ScreenType& screen, void* user) {
   // The tabs, the chosen one bold and underlined (small, so four fit, as AvesO3's tab bar).
   const int16_t tabH = listRowHeight(), rule = cindro3::screenScale().line(1);
   const ui::Rect bar = screen.takeTop(tabH);
-  const int16_t tabW = static_cast<int16_t>(bar.width / kDashTabCount);
+  // Each as wide as its name and its share of the room left over; the chosen one is big if that fits.
+  const char* const* tabs = kDashTabs;
+  const auto nameW = [&](int i, ui::FontId font) { return t.measureText(font, tabs[i], textStyle(font)).width; };
+  int names = 0;
+  const auto measure = [&] {
+    names = 0;
+    for (int i = 0; i < kDashTabCount; ++i) names += nameW(i, i == state.dashTab ? kCardTitleSlot : ui::FONT_SLOT_SMALL);
+    return names + kDashTabCount * P(8) <= bar.width;
+  };
+  if (!measure()) {  // big text on a small Kindle
+    tabs = kDashTabsShort;
+    measure();
+  }
+  const int bigger = state.dashTab >= 0 ? nameW(state.dashTab, ui::FONT_SLOT_TITLE) - nameW(state.dashTab, kCardTitleSlot) : 0;
+  const bool big = names + bigger + kDashTabCount * P(8) <= bar.width;
+  const int spare = std::max(0, bar.width - names - (big ? bigger : 0));
+  int tabX = bar.x;
   for (int i = 0; i < kDashTabCount; ++i) {
-    const ui::Rect tab{static_cast<int16_t>(bar.x + tabW * i), bar.y, tabW, tabH};
-    screen.frame().hit(tab, ActionDashTab, static_cast<int16_t>(i));
     const bool on = i == state.dashTab;
-    textIn(t, tab, kDashTabs[i], on ? ui::FONT_SLOT_TITLE : ui::FONT_SLOT_SMALL, ui::TextAlign::Center);
+    const ui::FontId font = !on ? ui::FONT_SLOT_SMALL : big ? ui::FONT_SLOT_TITLE : kCardTitleSlot;
+    const int end = i + 1 == kDashTabCount ? bar.right() : tabX + nameW(i, font) + spare / kDashTabCount;
+    const ui::Rect tab{static_cast<int16_t>(tabX), bar.y, static_cast<int16_t>(end - tabX), tabH};
+    tabX = end;
+    screen.frame().hit(tab, ActionDashTab, static_cast<int16_t>(i));
+    textIn(t, tab, tabs[i], font, ui::TextAlign::Center);
     if (on) t.fill(ui::Rect{tab.x, static_cast<int16_t>(tab.y + tabH - 4 * rule), tab.width, static_cast<int16_t>(4 * rule)},
                    ui::Paint::solid(ui::Color::Black));
   }
@@ -2760,11 +2931,10 @@ void allBookmarksScreen(App::ScreenType& screen, void* user) {
   pixelButton(screen, "Home", ActionBack, 0, ui::StateNormal, ui::LayoutAnchor::Bottom);
   screen.spacer(P(9), ui::LayoutAnchor::Bottom);
   const int total = static_cast<int>(state.allBookmarks.size());
-  const ui::Rect noteRow = screen.takeTop(static_cast<int16_t>(t.lineHeight(ui::FONT_SLOT_SMALL) + P(8)));
-  t.text(noteRow,
-         total == 0 ? "No bookmarks yet. Add them while reading, from the reader settings."
-                    : "All your books. Tap to jump there, long-press to delete.",
-         textStyle(ui::FONT_SLOT_SMALL));
+  drawLine(screen,
+           total == 0 ? "No bookmarks yet. Add them while reading, from the reader settings."
+                      : "All your books. Tap to jump there, long-press to delete.",
+           ui::FONT_SLOT_SMALL);
   const int16_t rowH = bookmarkRowHeight();
   const int16_t iconSize = static_cast<int16_t>(cindro3::textLines().body);  // pixel art: a full line, so its pixels read
   const int16_t labelW = P(190);  // fits "Ch 12  100%"
@@ -2894,7 +3064,7 @@ void readerScreen(App::ScreenType& screen, void* user) {
 // at once. A swipe down, or a tap on the page above, puts it away (with a full refresh).
 
 enum ReaderPanel { PanelToolbar = 0, PanelText = 1, PanelMore = 2, PanelContents = 3 };
-constexpr int kContentsRows = 8;  // chapters per page of the Contents panel
+constexpr int kContentsRows = 8;  // chapters per page of the Contents panel, at most
 enum ReaderRow : int16_t {
   RowFont, RowSize, RowSpacing, RowMargins, RowAlign, RowParagraphs, RowHyphenation,  // Text
   RowBookmarks, RowBookmarkToggle, RowNightMode, RowFrontlight, RowOrientation,  // More
@@ -2985,18 +3155,40 @@ std::string readerRowValue(State& state, ReaderRow r) {
 
 int16_t readerToolRowHeight() { return static_cast<int16_t>(cindro3::textLines().body + P(40)); }
 
+// The part of the sheet that's always there: the grabber, a panel's title, the tool row and the gaps.
+int readerMenuFrame(const State& state) {
+  const ui::ThemeTokens& t = state.menuApp->theme();
+  return t.spaceLg + cindro3::paneGrabberHeight() + t.spaceLg + t.spaceMd + cindro3::textLines().title + t.spaceMd +
+         t.spaceMd + readerToolRowHeight() + t.spaceMd;
+}
+
+// How the open panel's rows fit the screen (some of the page always stays in view above it, to tap to
+// put the menu away): at their usual height; a little lower if that fits them all; else on pages, with
+// ‹ › beside the title. The chapters keep their height and take as many pages as they need.
+struct PanelFit {
+  int16_t rowH;
+  int rows, perPage, pages;
+};
+PanelFit readerPanelFit(State& state) {
+  const bool contents = state.readerPanel == PanelContents;
+  const int rows = std::max(1, contents ? static_cast<int>(state.toc.size())
+                                        : static_cast<int>(readerPanelRows(state, state.readerPanel).size()));
+  const int room = viewH(state) - P(60) - readerMenuFrame(state);
+  int rowH = listRowHeight();
+  if (!contents && rows * rowH > room) rowH = std::max({room / rows, cindro3::textLines().body + P(4), static_cast<int>(P(44))});
+  int perPage = std::max(1, std::min(rows, room / rowH));
+  if (contents) perPage = std::min(perPage, kContentsRows);
+  return {static_cast<int16_t>(rowH), rows, perPage, (rows + perPage - 1) / perPage};
+}
+
 // How tall the sheet is: the toolbar from its content; a panel from its rows.
 int16_t readerMenuHeight(State& state) {
   const ui::ThemeTokens& t = state.menuApp->theme();
   const cindro3::TextLines& l = cindro3::textLines();
-  const int grabber = t.spaceLg + cindro3::paneGrabberHeight() + t.spaceLg + t.spaceMd;
   if (state.readerPanel == PanelToolbar)
-    return static_cast<int16_t>(grabber + t.spaceMd + P(48) + t.spaceLg + l.small + t.spaceMd + readerToolRowHeight() + t.spaceMd);
-  const int rows = state.readerPanel == PanelContents
-                       ? std::max(1, std::min(kContentsRows, static_cast<int>(state.toc.size())))
-                       : static_cast<int>(readerPanelRows(state, state.readerPanel).size());
-  return static_cast<int16_t>(grabber + l.title + t.spaceMd + rows * listRowHeight() + t.spaceMd + readerToolRowHeight() +
-                              t.spaceMd);
+    return static_cast<int16_t>(readerMenuFrame(state) - l.title - t.spaceMd + P(48) + t.spaceLg + l.small + t.spaceMd);
+  const PanelFit fit = readerPanelFit(state);
+  return static_cast<int16_t>(readerMenuFrame(state) + fit.perPage * fit.rowH);
 }
 
 // Contents | Text | More, the open panel outlined (as AvesO3's tool row).
@@ -3007,6 +3199,11 @@ void readerToolRow(App::ScreenType& screen, State& state) {
   const char* const names[] = {"Contents", "Text", "More"};
   const cindro3::IconId icons[] = {cindro3::IconId::Contents, cindro3::IconId::Fonts, cindro3::IconId::More};
   const int16_t w = static_cast<int16_t>(row.width / 3);
+  // The icons and names, all in smaller letters if one of them is too wide for its third of the row.
+  const int16_t icon = static_cast<int16_t>(cindro3::textLines().body * 3 / 4);
+  bool roomy = true;
+  for (const char* name : names)
+    if (t.measureText(ui::FONT_SLOT_TITLE, name, textStyle(ui::FONT_SLOT_TITLE)).width + icon + P(10) > w - P(44)) roomy = false;
   for (int i = 0; i < 3; ++i) {
     const ui::Rect slot{static_cast<int16_t>(row.x + w * i), row.y, w, h};
     screen.frame().hit(slot, ActionMenuTool, static_cast<int16_t>(i));
@@ -3017,8 +3214,7 @@ void readerToolRow(App::ScreenType& screen, State& state) {
                              static_cast<int16_t>(slot.width - P(20)), static_cast<int16_t>(slot.height - P(16))},
                  false, cindro3::screenScale().line(2), (slot.height - P(16)) / 2);
     // AvesO3's tool icon, then its name.
-    const ui::FontId font = on ? ui::FONT_SLOT_TITLE : ui::FONT_SLOT_BODY;
-    const int16_t icon = static_cast<int16_t>(cindro3::textLines().body * 3 / 4);
+    const ui::FontId font = roomy ? (on ? ui::FONT_SLOT_TITLE : ui::FONT_SLOT_BODY) : (on ? kCardTitleSlot : ui::FONT_SLOT_SMALL);
     const int16_t nameW = static_cast<int16_t>(t.measureText(font, names[i], textStyle(font)).width);
     const int16_t x0 = static_cast<int16_t>(slot.x + (slot.width - (icon + P(10) + nameW)) / 2);
     cindro3::drawIcon(t, icons[i], x0, static_cast<int16_t>(slot.y + (h - icon) / 2), icon);
@@ -3034,6 +3230,22 @@ void sideTriangle(ui::DisplayTarget& t, ui::Rect r, bool right) {
     t.fill(ui::Rect{static_cast<int16_t>(x0 + i), static_cast<int16_t>(y0 + (h - len) / 2), 1, static_cast<int16_t>(std::max(1, len))},
            ui::Paint::solid(ui::Color::Black));
   }
+}
+
+// A panel's title, with its page and ‹ › at the right when it has more than one.
+void readerPanelHead(App::ScreenType& screen, ui::DisplayTarget& t, std::string title, int page, int pages) {
+  const ui::Rect head = screen.takeTop(cindro3::textLines().title, screen.theme().spaceMd);
+  if (pages > 1) title += "  (" + std::to_string(page + 1) + " of " + std::to_string(pages) + ")";
+  textIn(t, ui::Rect{head.x, head.y, static_cast<int16_t>(head.width - (pages > 1 ? 2 * P(64) : 0)), head.height}, title,
+         ui::FONT_SLOT_TITLE);
+  if (pages <= 1) return;
+  const int16_t b = std::min<int16_t>(head.height, P(56));
+  const ui::Rect prev{static_cast<int16_t>(head.x + head.width - 2 * b - P(12)), head.y, b, b};
+  const ui::Rect next{static_cast<int16_t>(head.x + head.width - b), head.y, b, b};
+  boxButton(screen, t, prev, "", ActionMenuTocPage, -1);
+  boxButton(screen, t, next, "", ActionMenuTocPage, 1);
+  sideTriangle(t, prev, false);
+  sideTriangle(t, next, true);
 }
 
 void readerMenuScreen(App::ScreenType& screen, void* user) {
@@ -3088,30 +3300,17 @@ void readerMenuScreen(App::ScreenType& screen, void* user) {
   }
 
   if (state.readerPanel == PanelContents) {
-    // The chapters, a page at a time (‹ › beside the title); the one you're in, bold.
+    // The chapters, a page at a time; the one you're in, bold.
     const int total = static_cast<int>(state.toc.size());
-    const int pages = std::max(1, (total + kContentsRows - 1) / kContentsRows);
-    state.tocPage = std::max(0, std::min(state.tocPage, pages - 1));
-    const ui::Rect head = screen.takeTop(l.title, theme.spaceMd);
-    std::string title = "Contents";
-    if (pages > 1) title += "  (" + std::to_string(state.tocPage + 1) + " of " + std::to_string(pages) + ")";
-    textIn(t, ui::Rect{head.x, head.y, static_cast<int16_t>(head.width - 2 * P(64)), head.height}, title, ui::FONT_SLOT_TITLE);
-    if (pages > 1) {
-      const int16_t b = std::min<int16_t>(head.height, P(56));
-      const ui::Rect prev{static_cast<int16_t>(head.x + head.width - 2 * b - P(12)), head.y, b, b};
-      const ui::Rect next{static_cast<int16_t>(head.x + head.width - b), head.y, b, b};
-      boxButton(screen, t, prev, "", ActionMenuTocPage, -1);
-      boxButton(screen, t, next, "", ActionMenuTocPage, 1);
-      sideTriangle(t, prev, false);
-      sideTriangle(t, next, true);
-    }
-    const int16_t rowH = listRowHeight(), rule = cindro3::screenScale().line(1);
-    const int rows = std::max(1, std::min(kContentsRows, total));
+    const PanelFit fit = readerPanelFit(state);
+    state.tocPage = std::max(0, std::min(state.tocPage, fit.pages - 1));
+    readerPanelHead(screen, t, "Contents", state.tocPage, fit.pages);
+    const int16_t rowH = fit.rowH, rule = cindro3::screenScale().line(1);
     if (total == 0) {
-      textIn(t, screen.takeTop(rowH), "This book has no table of contents.", ui::FONT_SLOT_BODY);
+      labelIn(t, screen.takeTop(rowH), "This book has no table of contents.", ui::FONT_SLOT_BODY);
     } else {
       const int here = reader.position().chapter;
-      for (int i = state.tocPage * kContentsRows; i < total && i < (state.tocPage + 1) * kContentsRows; ++i) {
+      for (int i = state.tocPage * fit.perPage; i < total && i < (state.tocPage + 1) * fit.perPage; ++i) {
         const TocRow& e = state.toc[static_cast<size_t>(i)];
         const ui::Rect row = screen.takeTop(rowH);
         screen.frame().hit(row, ActionMenuToc, static_cast<int16_t>(i));
@@ -3120,7 +3319,7 @@ void readerMenuScreen(App::ScreenType& screen, void* user) {
                e.title.empty() ? "(untitled)" : e.title, e.chapter == here ? ui::FONT_SLOT_TITLE : ui::FONT_SLOT_BODY);
         t.fill(ui::Rect{row.x, static_cast<int16_t>(row.y + rowH - rule), row.width, rule}, ui::Paint::solid(ui::Color::Black));
       }
-      for (int k = std::min(total - state.tocPage * kContentsRows, kContentsRows); k < rows; ++k) screen.takeTop(rowH);
+      for (int k = std::min(total - state.tocPage * fit.perPage, fit.perPage); k < fit.perPage; ++k) screen.takeTop(rowH);
     }
     screen.spacer(theme.spaceMd);
     readerToolRow(screen, state);
@@ -3128,28 +3327,35 @@ void readerMenuScreen(App::ScreenType& screen, void* user) {
   }
 
   // A panel: its title, its rows, then the tool row as the switcher.
-  textIn(t, screen.takeTop(l.title, theme.spaceMd), state.readerPanel == PanelText ? "Text" : "More", ui::FONT_SLOT_TITLE);
-  const int16_t rowH = listRowHeight(), rule = cindro3::screenScale().line(1);
-  for (ReaderRow r : readerPanelRows(state, state.readerPanel)) {
+  const PanelFit fit = readerPanelFit(state);
+  state.panelPage = std::max(0, std::min(state.panelPage, fit.pages - 1));
+  readerPanelHead(screen, t, state.readerPanel == PanelText ? "Text" : "More", state.panelPage, fit.pages);
+  const int16_t rowH = fit.rowH, rule = cindro3::screenScale().line(1);
+  const std::vector<ReaderRow> all = readerPanelRows(state, state.readerPanel);
+  for (int i = state.panelPage * fit.perPage; i < (state.panelPage + 1) * fit.perPage; ++i) {
     const ui::Rect row = screen.takeTop(rowH);
+    if (i >= static_cast<int>(all.size())) continue;  // (the last page keeps the sheet's height)
+    const ReaderRow r = all[static_cast<size_t>(i)];
     const std::string value = readerRowValue(state, r);
     if (rowSteps(r)) {
       // Name, then − value + (steps, not a slider: each tap is one size / spacing / ...).
-      const int16_t bh = static_cast<int16_t>(rowH - P(16)), bw = static_cast<int16_t>(bh * 3 / 2);
+      const int16_t bh = static_cast<int16_t>(rowH - (rowH < listRowHeight() ? P(6) : P(16))), bw = static_cast<int16_t>(bh * 3 / 2);
       const int16_t valueW = static_cast<int16_t>(row.width * 45 / 100);
       const int16_t by = static_cast<int16_t>(row.y + (rowH - bh) / 2);
       const ui::Rect minus{static_cast<int16_t>(row.x + row.width - valueW), by, bw, bh};
       const ui::Rect plus{static_cast<int16_t>(row.x + row.width - bw), by, bw, bh};
-      textIn(t, ui::Rect{row.x, row.y, static_cast<int16_t>(row.width - valueW), rowH}, readerRowName(r), ui::FONT_SLOT_BODY);
+      const ui::Rect nameAt{row.x, row.y, static_cast<int16_t>(row.width - valueW), rowH};
+      const char* name = readerRowName(r);
+      if (r == RowAlign && t.measureText(ui::FONT_SLOT_SMALL, name, textStyle(ui::FONT_SLOT_SMALL)).width > nameAt.width)
+        name = "Alignment";
+      labelIn(t, nameAt, name, ui::FONT_SLOT_BODY);
       boxButton(screen, t, minus, "\xE2\x88\x92", ActionMenuStep, static_cast<int16_t>(r * 2));
       boxButton(screen, t, plus, "+", ActionMenuStep, static_cast<int16_t>(r * 2 + 1));
       textIn(t, ui::Rect{static_cast<int16_t>(minus.x + bw), row.y, static_cast<int16_t>(plus.x - minus.x - bw), rowH}, value,
              ui::FONT_SLOT_SMALL, ui::TextAlign::Center);
     } else {
       screen.frame().hit(row, ActionMenuRow, static_cast<int16_t>(r));
-      textIn(t, ui::Rect{row.x, row.y, static_cast<int16_t>(row.width * 60 / 100), rowH}, readerRowName(r), ui::FONT_SLOT_BODY);
-      textIn(t, ui::Rect{static_cast<int16_t>(row.x + row.width * 60 / 100), row.y, static_cast<int16_t>(row.width * 40 / 100), rowH},
-             value, ui::FONT_SLOT_SMALL, ui::TextAlign::Right);
+      nameAndValue(t, row, readerRowName(r), value);
     }
     t.fill(ui::Rect{row.x, static_cast<int16_t>(row.y + rowH - rule), row.width, rule}, ui::Paint::solid(ui::Color::Black));
   }
@@ -3242,7 +3448,9 @@ void fontsScreen(App::ScreenType& screen, void* user) {
   target.text(noteRect, note, textStyle(ui::FONT_SLOT_SMALL));
 
   const int16_t rowH = listRowHeight();
-  const int16_t labelW = P(230);  // "Your Fonts" / "In Use" at the doubled text size
+  const int16_t labelW = static_cast<int16_t>(  // as wide as "In Use" or the longest place a font is from
+      P(12) + std::max(target.measureText(ui::FONT_SLOT_TITLE, "In Use", textStyle(ui::FONT_SLOT_TITLE)).width,
+                       target.measureText(ui::FONT_SLOT_SMALL, "Your Fonts", textStyle(ui::FONT_SLOT_SMALL)).width));
   const int16_t rule = cindro3::screenScale().line(1);
   const cindro3::FontFamily* first = reading ? defaultReadingFamily(state) : state.library->find("Pixelify Sans");
   const std::string& chosen = reading ? state.settings.readerFont : state.settings.uiFont;
@@ -3257,6 +3465,8 @@ void fontsScreen(App::ScreenType& screen, void* user) {
     ui::FontId font = ui::FONT_SLOT_BODY;
     if (family && state.fonts->usePreview(target, kPreviewSlot, *family, cindro3::UiFonts::kBodyPx)) font = kPreviewSlot;
     else name += " (Can't Be Used)";
+    if (i == 0 && !reading && target.measureText(font, name.c_str(), textStyle(font)).width > row.width - labelW)
+      name = "CindrO3 Default";
     textIn(target, ui::Rect{row.x, row.y, static_cast<int16_t>(row.width - labelW), rowH}, name, font);
     const ui::Rect label{static_cast<int16_t>(row.x + row.width - labelW), row.y, labelW, rowH};
     if (inUse) textIn(target, label, "In Use", ui::FONT_SLOT_TITLE, ui::TextAlign::Right);
@@ -3318,7 +3528,7 @@ void settingsScreen(App::ScreenType& screen, void* user) {
     screen.frame().hit(tab, ActionSettingsTab, static_cast<int16_t>(i));
     const bool on = static_cast<int>(i) == state.settingsTab;
     // The chosen tab in the bold header font (the body font has no bold of its own).
-    textIn(t, ui::Rect{tab.x, tab.y, tab.width, rowH}, tabs[i].name, on ? ui::FONT_SLOT_TITLE : ui::FONT_SLOT_BODY,
+    labelIn(t, ui::Rect{tab.x, tab.y, tab.width, rowH}, tabs[i].name, on ? ui::FONT_SLOT_TITLE : ui::FONT_SLOT_BODY,
            ui::TextAlign::Center);
     if (on) t.fill(ui::Rect{tab.x, static_cast<int16_t>(tab.y + rowH - 4 * rule), tab.width, static_cast<int16_t>(4 * rule)},
                    ui::Paint::solid(ui::Color::Black));
@@ -3327,24 +3537,26 @@ void settingsScreen(App::ScreenType& screen, void* user) {
   screen.spacer(P(12));
 
   const int16_t valueW = static_cast<int16_t>(screen.body().width * 45 / 100);
-  for (SettingRow r : tabs[static_cast<size_t>(state.settingsTab)].rows) {
-    const ui::Rect row = screen.takeTop(rowH);
+  const auto& settings = tabs[static_cast<size_t>(state.settingsTab)].rows;
+  const int16_t settingH = fittedRowHeight(screen.body().height, static_cast<int>(settings.size()));
+  for (SettingRow r : settings) {
+    const ui::Rect row = screen.takeTop(settingH);
     if (r == SetTextSize) {
       // Interface text size, right under the font: A- and A+ either side of its name. Smaller text
       // fits more on a screen (more fics on an AO3 Library page).
       const int size = state.settings.uiTextSize;
-      textIn(t, ui::Rect{row.x, row.y, static_cast<int16_t>(row.width - valueW), rowH}, "Interface Text Size",
-             ui::FONT_SLOT_BODY);
-      const int16_t bh = static_cast<int16_t>(rowH - P(14)), bw = static_cast<int16_t>(bh * 3 / 2);
-      const int16_t by = static_cast<int16_t>(row.y + (rowH - bh) / 2);
+      labelIn(t, ui::Rect{row.x, row.y, static_cast<int16_t>(row.width - valueW), settingH}, "Interface Text Size",
+              ui::FONT_SLOT_BODY);
+      const int16_t bh = static_cast<int16_t>(settingH - P(14)), bw = static_cast<int16_t>(bh * 3 / 2);
+      const int16_t by = static_cast<int16_t>(row.y + (settingH - bh) / 2);
       const int16_t right = static_cast<int16_t>(row.x + row.width);
       const ui::Rect bigger{static_cast<int16_t>(right - bw), by, bw, bh};
       const ui::Rect smaller{static_cast<int16_t>(right - valueW), by, bw, bh};
       boxButton(screen, t, smaller, "A\xE2\x88\x92", ActionSettingsRow, SetTextSmaller, false, ui::FONT_SLOT_SMALL);
       boxButton(screen, t, bigger, "A+", ActionSettingsRow, SetTextBigger);
-      textIn(t, ui::Rect{static_cast<int16_t>(smaller.x + bw), row.y, static_cast<int16_t>(bigger.x - smaller.x - bw), rowH},
+      textIn(t, ui::Rect{static_cast<int16_t>(smaller.x + bw), row.y, static_cast<int16_t>(bigger.x - smaller.x - bw), settingH},
              cindro3::UiFonts::textSizeName(size), ui::FONT_SLOT_SMALL, ui::TextAlign::Center);
-      t.fill(ui::Rect{row.x, static_cast<int16_t>(row.y + rowH - rule), row.width, rule}, ui::Paint::solid(ui::Color::Black));
+      t.fill(ui::Rect{row.x, static_cast<int16_t>(row.y + settingH - rule), row.width, rule}, ui::Paint::solid(ui::Color::Black));
       continue;
     }
     screen.frame().hit(row, ActionSettingsRow, static_cast<int16_t>(r));
@@ -3422,10 +3634,8 @@ void settingsScreen(App::ScreenType& screen, void* user) {
       default:
         break;
     }
-    textIn(t, ui::Rect{row.x, row.y, static_cast<int16_t>(row.width - valueW), rowH}, name, ui::FONT_SLOT_BODY);
-    textIn(t, ui::Rect{static_cast<int16_t>(row.x + row.width - valueW), row.y, valueW, rowH}, value, ui::FONT_SLOT_SMALL,
-           ui::TextAlign::Right);
-    t.fill(ui::Rect{row.x, static_cast<int16_t>(row.y + rowH - rule), row.width, rule}, ui::Paint::solid(ui::Color::Black));
+    nameAndValue(t, row, name, value);
+    t.fill(ui::Rect{row.x, static_cast<int16_t>(row.y + settingH - rule), row.width, rule}, ui::Paint::solid(ui::Color::Black));
   }
 }
 
@@ -3452,7 +3662,7 @@ void retheme(State& state) {
 
 void setTextSize(State& state, int size) {
   state.settings.uiTextSize = size;
-  cindro3::UiFonts::textScale() = cindro3::UiFonts::textScaleFor(size);
+  cindro3::UiFonts::textSize() = size;
   installUiFont(state);
   state.settings.save();
   std::fprintf(stderr, "fonts: interface text size %s\n", cindro3::UiFonts::textSizeName(size));
@@ -3518,16 +3728,14 @@ void statusBarScreen(App::ScreenType& screen, void* user) {
   drawLine(screen, "What the line under the page shows. Tap a row to change it.", ui::FONT_SLOT_SMALL);
   if (state.settings.sbTimeLeft && state.settings.readerMsPerPage <= 0)
     drawLine(screen, "Time left appears once you've turned a few pages.", ui::FONT_SLOT_SMALL);
-  const int16_t rowH = listRowHeight(), rule = cindro3::screenScale().line(1);
   const auto& rows = statusBarRows();
+  const int16_t rowH = fittedRowHeight(screen.body().height, static_cast<int>(rows.size())), rule = cindro3::screenScale().line(1);
   for (size_t i = 0; i < rows.size(); ++i) {
     const ui::Rect row = screen.takeTop(rowH);
     screen.frame().hit(row, ActionStatusBarRow, static_cast<int16_t>(i));
     const int v = state.settings.*(rows[i].field);
-    textIn(t, ui::Rect{row.x, row.y, static_cast<int16_t>(row.width * 3 / 5), rowH}, rows[i].name, ui::FONT_SLOT_BODY);
-    textIn(t, ui::Rect{static_cast<int16_t>(row.x + row.width * 3 / 5), row.y, static_cast<int16_t>(row.width * 2 / 5), rowH},
-           rows[i].values[static_cast<size_t>(std::max(0, std::min(v, static_cast<int>(rows[i].values.size()) - 1)))],
-           ui::FONT_SLOT_SMALL, ui::TextAlign::Right);
+    nameAndValue(t, row, rows[i].name,
+                 rows[i].values[static_cast<size_t>(std::max(0, std::min(v, static_cast<int>(rows[i].values.size()) - 1)))]);
     t.fill(ui::Rect{row.x, static_cast<int16_t>(row.y + rowH - rule), row.width, rule}, ui::Paint::solid(ui::Color::Black));
   }
 }
@@ -3728,7 +3936,7 @@ void go(State& state, Page page) {
     if ((state.page != Page::Home || state.homeBgKey.empty()) && state.settings.homeBackground == 1) {  // a new one each visit
       const std::vector<std::string> pics = cindro3::picturesIn(state.pictureFolders);
       state.homeRandomPick = pics.empty() ? std::string() : pics[static_cast<size_t>(std::rand()) % pics.size()];
-      state.homeArtSeed = static_cast<uint32_t>(std::rand()) | 1u;
+      state.homeArtSeed = static_cast<uint32_t>(std::rand());
     }
   }
   if (page == Page::Library) {
@@ -3823,8 +4031,12 @@ void pinScreen(App::ScreenType& screen, void* user) {
     const ui::Rect key{static_cast<int16_t>(padX + (i % 3) * (keyW + gap)), static_cast<int16_t>(padY + (i / 3) * (keyH + gap)),
                        static_cast<int16_t>(keyW), static_cast<int16_t>(keyH)};
     if (i == 9) {  // bottom left: leave (unlocking: Exit closes the app; otherwise: Back)
-      textIn(t, key, state.pin.mode == cindro3::PinEntry::Mode::Unlock ? "Exit" : "Back", ui::FONT_SLOT_BODY,
-             ui::TextAlign::Center);
+      const char* leave = state.pin.mode == cindro3::PinEntry::Mode::Unlock ? "Exit" : "Back";
+      if (t.measureText(ui::FONT_SLOT_SMALL, leave, textStyle(ui::FONT_SLOT_SMALL)).width <= key.width)
+        labelIn(t, key, leave, ui::FONT_SLOT_BODY, ui::TextAlign::Center);
+      else  // (it has no box, so big text can use the gaps beside it too)
+        textIn(t, ui::Rect{static_cast<int16_t>(key.x - gap), key.y, static_cast<int16_t>(key.width + 2 * gap), key.height}, leave,
+               ui::FONT_SLOT_SMALL, ui::TextAlign::Center);
       screen.frame().hit(key, ActionPinKey, kPinLeave);
     } else if (i == 11) {
       const int16_t s = static_cast<int16_t>(key.height * 3 / 4);
@@ -3975,7 +4187,11 @@ void openBook(State& state, const std::string& path) {
   }
   if (path != state.manualPath) {  // the manual isn't one of your books: not in Recents or reopened
     state.settings.lastBook = path;
+    // Books whose files are gone (deleted outside CindrO3) don't use up places in the history.
+    auto& recent = state.settings.recent;
+    recent.erase(std::remove_if(recent.begin(), recent.end(), [](const std::string& p) { return !fileExists(p); }), recent.end());
     state.settings.touchRecent(path);
+    state.carouselAt = 0;  // the carousel's order just changed: Home starts from its front again
   }
   state.linkBack.clear();
   ensureAo3(state);
@@ -4060,8 +4276,8 @@ void back(State& state) {
         state.ao3Scroll = state.ao3History.back().second;
         state.ao3History.pop_back();
         state.ao3Filter.save(state.ao3.viewPath());
-        std::fprintf(stderr, "ao3: back to the previous list: %zu books\n", cindro3::ao3View(state.ao3, state.ao3Filter).size());
         ao3Rebuild(state);
+        std::fprintf(stderr, "ao3: back to the previous list: %zu books\n", state.ao3Rows.size());
         state.app->invalidate(ui::RefreshHint::Full);
         return;
       }
@@ -4164,6 +4380,12 @@ void measureLayout(State& state) {
   // they sit inside with room to spare at every interface text size.
   if (state.fonts) {
     state.fonts->useSmallPlain(*state.target, kSquareSlot, cindro3::UiFonts::kSmallPx * cindro3::UiFonts::textScale() * 0.8);
+    // A wide font's "EPUB" (the longest thing written in a square) sets them smaller still.
+    const int room = ao3SquareSize() - 2 * cindro3::screenScale().line(2) - P(4);
+    const int epub = state.target->measureText(kSquareSlot, "EPUB", textStyle(kSquareSlot)).width;
+    if (epub > room)
+      state.fonts->useSmallPlain(*state.target, kSquareSlot,
+                                 cindro3::UiFonts::kSmallPx * cindro3::UiFonts::textScale() * 0.8 * room / epub);
     state.fonts->useBoldAt(*state.target, kCardTitleSlot, cindro3::UiFonts::kSmallPx * cindro3::UiFonts::textScale());
     // The PIN pad's digits: sized to its keys (a share of the screen), not the interface text size.
     const int tall = std::max(state.panel->width(), state.panel->height());
@@ -4234,6 +4456,7 @@ void refreshUnderMenu(State& state) {
 
 void setReaderPanel(State& state, int panel) {
   state.readerPanel = panel;
+  state.panelPage = 0;
   state.menuTop = static_cast<int16_t>(viewH(state) - readerMenuHeight(state));
   refreshUnderMenu(state);  // a full refresh as the sheet changes size, so nothing ghosts
   cleanTwice(state);
@@ -4254,8 +4477,12 @@ void handleMenuTool(const ui::ActionEvent& e, void* u) {
     buildToc(state);
     const int here = state.reader->position().chapter;
     state.tocPage = 0;
+    state.readerPanel = PanelContents;  // (what readerPanelFit() measures)
+    const int perPage = readerPanelFit(state).perPage;
     for (size_t i = 0; i < state.toc.size(); ++i)
-      if (state.toc[i].chapter <= here) state.tocPage = static_cast<int>(i) / kContentsRows;
+      if (state.toc[i].chapter <= here) state.tocPage = static_cast<int>(i) / perPage;
+    setReaderPanel(state, PanelContents);
+    return;
   }
   const int panel = e.value == 0 ? PanelContents : e.value == 1 ? PanelText : PanelMore;
   setReaderPanel(state, state.readerPanel == panel ? PanelToolbar : panel);  // the open one again: back to the toolbar
@@ -4271,7 +4498,7 @@ void handleMenuToc(const ui::ActionEvent& e, void* u) {
 void handleMenuTocPage(const ui::ActionEvent& e, void* u) {
   auto& state = *static_cast<State*>(u);
   state.menuApp->clearTapFlash();
-  state.tocPage += e.value;
+  (state.readerPanel == PanelContents ? state.tocPage : state.panelPage) += e.value;
   state.menuApp->invalidate(ui::RefreshHint::Fast);
 }
 
@@ -4317,6 +4544,10 @@ void handleMenuRow(const ui::ActionEvent& e, void* u) {
       return;
     case RowBookmarkToggle:
       toggleCurrentBookmark(state);
+      // The first bookmark adds the Bookmarks row (the last one's end takes it away): the sheet grows or
+      // shrinks with it, or its tool row would be pushed off the screen.
+      state.menuTop = static_cast<int16_t>(viewH(state) - readerMenuHeight(state));
+      cleanTwice(state);
       refreshUnderMenu(state);  // the corner tab appears or goes
       return;
     case RowNightMode:
@@ -4692,7 +4923,7 @@ void goToSleep(State& state, uint32_t now) {
         state.settings.sleepScreen == 2 ? cindro3::picturesIn(state.pictureFolders) : std::vector<std::string>();
     if (pics.empty() || !cindro3::loadPicture(pics[static_cast<size_t>(std::rand()) % pics.size()], W, H, &picture)) {
       cindro3::CoverSeed seed;
-      seed.style = seed.detail = static_cast<uint32_t>(std::rand()) | 1u;
+      seed.style = seed.detail = static_cast<uint32_t>(std::rand());
       cindro3::generateCover(seed, W, H, &picture);
     }
     cropToFill(picture, W, H, &filled);
@@ -4975,33 +5206,72 @@ void showClosing(State& state) {
   std::fprintf(stderr, "exit: closing\n");
 }
 
+#ifndef CINDRO3_KINDLE
+// What the layout check calls the screen being drawn.
+const char* layoutName(const State& state) {
+  static const char* const kNames[] = {
+      "Home", "Fonts", "File Browser", "Reader", "Bookmarks", "All Bookmarks", "AO3 Library", "Indexing", "Settings",
+      "Sort & Filter", "Pick", "Letters", "Status Filter", "Keyboard", "Fic Menu", "Fic Status", "Notice", "Dashboard",
+      "End of Book", "Series", "Go to %", "Status Bar", "Pictures", "AO3 QR", "Opening", "PIN", "Web Link", "Picture",
+      "Folder Picker"};
+  static_assert(sizeof(kNames) / sizeof(kNames[0]) == static_cast<size_t>(Page::FolderPicker) + 1, "a name for each Page");
+  if (state.paneOpen) return "Pane";
+  if (state.menuOpen) return state.readerPanel == PanelToolbar ? "Reader Menu" : state.readerPanel == PanelText ? "Reader Text" : "Reader More";
+  if (state.confirmOpen) return "Delete?";
+  if (state.page == Page::Ao3Library && state.ao3PaneOpen) return "Library Menu";
+  if (state.page == Page::Ao3Library && state.ao3SortOpen) return "Library Sort";
+  return kNames[static_cast<int>(state.page)];
+}
+
 // Plays one line of a host test script into the gesture classifier. "sleep" and "wake" pretend to be
 // the Kindle's power service (power = 1 / 2); "wait MS" lets time pass with no touch.
+// Places are screen pixels, or parts of the screen ("tap 50% 90%"); "press WORDS" and "longpress WORDS"
+// touch the button (or anything else) that says so, wherever it is on this screen size.
 bool playScriptLine(const std::string& line, cindro3::GestureClassifier& g, uint32_t& clock, int w, int h,
-                    bool& releaseAfterPoll, int& power) {
+                    bool& releaseAfterPoll, int& power, const std::function<bool(const std::string&, int*, int*)>& find) {
   std::istringstream in(line);
   std::string cmd, arg;
   in >> cmd;
   int x = w / 2, y = h / 2;
-  if (cmd == "tap") {
-    in >> x >> y;
+  const auto place = [&](int& px, int& py) {  // two numbers, each with an optional % after it
+    int v[2] = {px, py};
+    for (int i = 0; i < 2; ++i) {
+      std::string word;
+      if (!(in >> word)) return false;
+      v[i] = std::atoi(word.c_str());
+      if (word.back() == '%') v[i] = v[i] * (i ? h - 1 : w - 1) / 100;
+    }
+    px = v[0];
+    py = v[1];
+    return true;
+  };
+  if (cmd == "press" || cmd == "longpress") {
+    std::getline(in >> std::ws, arg);
+    // ("press A | B": whichever is there, for a button that says less on a small screen.)
+    const size_t bar = arg.find(" | ");
+    if (!find(arg.substr(0, bar), &x, &y) && (bar == std::string::npos || !find(arg.substr(bar + 3), &x, &y))) {
+      std::fprintf(stderr, "script: nothing on the screen says \"%s\"\n", arg.c_str());
+      return false;
+    }
+    g.down(clock, x, y);
+    clock += cmd == "press" ? 80 : 600;
+    if (cmd == "press") g.up(clock);
+    else releaseAfterPoll = true;
+  } else if (cmd == "tap") {
+    place(x, y);
     g.down(clock, x, y);
     clock += 80;
     g.up(clock);
   } else if (cmd == "hold") {
     // The finger stays down past the long-press time; the main loop sees it while still down
     // (as on the device), then the finger lifts.
-    in >> x >> y;
+    place(x, y);
     g.down(clock, x, y);
     clock += 600;
     releaseAfterPoll = true;
   } else if (cmd == "swipe") {
     in >> arg;
-    int sx = 0, sy = 0;
-    if (in >> sx >> sy) {  // optional start point: "swipe down 636 20" starts at the top edge
-      x = sx;
-      y = sy;
-    }
+    place(x, y);  // optional start point: "swipe down 636 20" starts at the top edge
     const int d = 300;
     const int dx = arg == "left" ? -d : arg == "right" ? d : 0;
     const int dy = arg == "up" ? -d : arg == "down" ? d : 0;
@@ -5010,10 +5280,10 @@ bool playScriptLine(const std::string& line, cindro3::GestureClassifier& g, uint
     g.move(x + dx, y + dy);
     g.up(clock);
   } else if (cmd == "down") {  // a finger held down (with "move" and "up": a drag over several turns)
-    in >> x >> y;
+    place(x, y);
     g.down(clock, x, y);
   } else if (cmd == "move") {
-    in >> x >> y;
+    place(x, y);
     clock += 100;
     g.move(x, y);
   } else if (cmd == "up") {
@@ -5038,6 +5308,7 @@ bool playScriptLine(const std::string& line, cindro3::GestureClassifier& g, uint
   }
   return true;
 }
+#endif
 
 }  // namespace
 
@@ -5077,8 +5348,14 @@ int main(int argc, char** argv) {
   }
 
   std::memset(panel->buffer(), 0xFF, static_cast<size_t>(panel->rowBytes()) * panel->height());
+#ifdef CINDRO3_KINDLE
   ui::DisplayTarget target(panel->buffer(), static_cast<int16_t>(panel->width()),
                            static_cast<int16_t>(panel->height()), static_cast<int16_t>(panel->rowBytes()));
+#else  // the simulator's notes what it draws, to find what doesn't fit (layout_check.h)
+  cindro3::CheckedTarget target(panel->buffer(), static_cast<int16_t>(panel->width()),
+                                static_cast<int16_t>(panel->height()), static_cast<int16_t>(panel->rowBytes()));
+  const bool checkLayouts = std::getenv("CINDRO3_CHECK_LAYOUT") != nullptr;
+#endif
   // Everything is sized for this screen's dpi (scale.h).
   cindro3::screenScale() = cindro3::Scale(panel->dpi());
   const char* fontDirEnv = std::getenv("CINDRO3_FONTS");
@@ -5112,7 +5389,7 @@ int main(int argc, char** argv) {
 
   // The app's font: the one chosen on the Fonts screen, else CindrO3's own.
   static cindro3::UiFonts fonts;
-  cindro3::UiFonts::textScale() = cindro3::UiFonts::textScaleFor(settings.uiTextSize);
+  cindro3::UiFonts::textSize() = settings.uiTextSize;
   fonts.installDefault(target, fontDir);
   if (!settings.uiFont.empty()) {
     const cindro3::FontFamily* chosen = library.find(settings.uiFont);
@@ -5377,6 +5654,17 @@ int main(int argc, char** argv) {
            cleanTwice(st);
          },
          &state);
+  app.on(ActionAo3Explicit,
+         [](const ui::ActionEvent&, void* u) {  // the pane stays open: the button and the list above it change
+           auto& st = *static_cast<State*>(u);
+           st.settings.explicitOnly = !st.settings.explicitOnly;
+           st.settings.save();
+           ao3Rebuild(st);
+           st.ao3Scroll = 0;
+           std::fprintf(stderr, "ao3: explicit only %s: %zu books\n", st.settings.explicitOnly ? "on" : "off", st.ao3Rows.size());
+           st.app->invalidate(ui::RefreshHint::Full);
+         },
+         &state);
   app.on(ActionDashboard, [](const ui::ActionEvent&, void* u) { go(*static_cast<State*>(u), Page::Dashboard); }, &state);
   app.on(ActionDashTab,
          [](const ui::ActionEvent& e, void* u) {
@@ -5639,6 +5927,9 @@ int main(int argc, char** argv) {
         firstFrameShown = true;
         startStep("first frame shown");
       }
+#ifndef CINDRO3_KINDLE
+      if (checkLayouts) cindro3::checkLayout(target, &active.interactions(), layoutName(state), state.page == Page::Ao3Library);
+#endif
       if (host) {
         std::printf("  light: %s, brightness %d%%, warmth %d%%\n", light.on() ? "on" : "off",
                     cindro3::Frontlight::percent(light.brightness()), cindro3::Frontlight::percent(light.warmth()));
@@ -5669,7 +5960,14 @@ int main(int argc, char** argv) {
     if (host) {
       std::string line;
       if (!script.is_open() || !std::getline(script, line)) break;
-      playScriptLine(line, gestures, clock, screenW, screenH, releaseAfterPoll, power);
+#ifndef CINDRO3_KINDLE
+      const auto find = [&](const std::string& words, int* x, int* y) {
+        if (target.find(words, x, y)) return true;
+        for (const auto& l : target.lines()) std::fprintf(stderr, "script: on the screen: %s\n", l.text.c_str());
+        return false;
+      };
+      if (!playScriptLine(line, gestures, clock, screenW, screenH, releaseAfterPoll, power, find)) return 4;
+#endif
       now = clock;
       if (power >= 100) {  // wakebright / wakesensor: the Kindle woke with its light at a level of its own
         state.light->simulateWake(power % 100, power >= 200);
@@ -5697,12 +5995,22 @@ int main(int argc, char** argv) {
     // The app keeps running through sleep: blank the screen going to sleep, show the
     // wake screen coming back.
     if (power == 1 && state.power != State::Power::Asleep) {
+#ifndef CINDRO3_KINDLE
+      target.forget();  // (sleep replaces the whole screen, without the drawing target)
+#endif
       goToSleep(state, now);
+#ifndef CINDRO3_KINDLE
+      if (checkLayouts) cindro3::checkLayout<ui::InteractionBuffer<1>>(target, nullptr, "Sleep");
+#endif
     } else if (power == 1) {
       state.asleepSince = state.lastStateCheck = now;  // asleep again (a wake may have been missed)
       std::fprintf(stderr, "power: going to sleep while already asleep (a wake was missed?)\n");
     } else if (power == 2 && state.power == State::Power::Asleep) {
       showWakeScreen(state, gestures, now);
+#ifndef CINDRO3_KINDLE
+      if (checkLayouts && state.power == State::Power::Locked)
+        cindro3::checkLayout<ui::InteractionBuffer<1>>(target, nullptr, "Wake");
+#endif
     }
 
     loopMs = now;
@@ -6046,7 +6354,7 @@ int main(int argc, char** argv) {
       // edges, whose swipes open the panes).
       if (ao3Bare && !state.ao3PaneOpen && gestures.dragY() != 0 && gestures.dragStartY() >= state.openBand &&
           gestures.dragStartY() < screenH - edge) {
-        const int to = cindro3::scrollAfterSwipe(state.ao3Tops, state.ao3View, state.ao3Scroll, -gestures.dragY());
+        const int to = cindro3::scrollAfterSwipe(state.ao3Tops, state.ao3View, state.ao3Scroll, gestures.dragY() < 0);
         if (to != state.ao3Scroll) {
           state.ao3Scroll = to;
           app.invalidate(ui::RefreshHint::Fast);

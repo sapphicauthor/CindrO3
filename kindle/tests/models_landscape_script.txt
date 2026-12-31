@@ -1,0 +1,11 @@
+press User Manual
+swipe left
+tap 50% 50%
+press Text
+press Contents
+press Contents
+press More
+swipe down 50% 30%
+swipe down 50% 0%
+swipe up 50% 50%
+up

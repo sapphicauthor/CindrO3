@@ -6,8 +6,9 @@
 // one (two fics called "Home" by different people look different). A series shares one style and
 // tone, so its parts look like a set; the details change from part to part.
 //
-// Styles: flow lines, Truchet tiles, moiré rings, Voronoi glass, plasma clouds, a starfield with a
-// moon. Pure code (no files), the same on every Kindle.
+// Odd seeds draw a fractal: a Julia set, a piece of the Mandelbrot set's edge, the Burning Ship or a
+// Newton fractal. Even seeds draw flow lines, Truchet tiles, moiré rings, Voronoi glass, plasma clouds or
+// a starfield with a moon. Pure code (no files), the same on every Kindle.
 #pragma once
 
 #include <algorithm>
@@ -60,9 +61,40 @@ struct Rng {
 
 inline uint8_t clamp8(double v) { return static_cast<uint8_t>(std::max(0.0, std::min(255.0, v))); }
 
+// How long z -> z^2 + c takes to run away from z (a smooth count), or -1 if it hasn't after `most`
+// steps. `ship` drops the signs first (the Burning Ship).
+inline float escapeTime(float x, float y, float cx, float cy, int most, bool ship) {
+  for (int n = 0; n < most; ++n) {
+    if (ship) {
+      x = std::fabs(x);
+      y = std::fabs(y);
+    }
+    const float xx = x * x, yy = y * y;
+    if (xx + yy > 256.0f) return static_cast<float>(n) + 4.0f - std::log2(std::log2(xx + yy));
+    y = 2 * x * y + cy;
+    x = xx - yy + cx;
+  }
+  return -1;
+}
+
+// Newton's method for z^3 = 1: how long it takes to settle, a little apart for each of the three roots.
+inline float newtonTime(float x, float y, int most) {
+  for (int n = 0; n < most; ++n) {
+    const float xx = x * x, yy = y * y, d = 3 * (xx + yy) * (xx + yy);
+    if (d < 1e-9f) return static_cast<float>(most);
+    const float nx = (2 * x + (xx - yy) * 3 / d) / 3, ny = (2 * y - 2 * x * y * 3 / d) / 3;
+    const float moved = (nx - x) * (nx - x) + (ny - y) * (ny - y);
+    x = nx;
+    y = ny;
+    if (moved < 1e-3f) return static_cast<float>(n) + 2 + std::log10(moved + 1e-9f) * 0.2f + (y > 0.1f ? 1.5f : y < -0.1f ? 3.0f : 0.0f);
+  }
+  return static_cast<float>(most);
+}
+
 }  // namespace gen_detail
 
-constexpr int kGeneratedStyles = 6;
+constexpr int kGeneratedStyles = 6;    // what an even seed picks from
+constexpr int kGeneratedFractals = 4;  // what an odd seed picks from
 
 struct CoverSeed {
   uint32_t style = 0;   // which style and its tones (shared by a series)
@@ -88,7 +120,6 @@ inline void generateCover(const CoverSeed& seed, int w, int h, Cover* out) {
   out->height = static_cast<uint16_t>(std::max(1, h));
   out->gray.assign(static_cast<size_t>(out->width) * out->height, 255);
   Rng look(seed.style), rng(seed.detail);
-  const int style = static_cast<int>(seed.style % kGeneratedStyles);
   // Tones: a light and a dark end, so pictures stay soft enough for text and UI over them.
   const double lo = look.range(30, 110), hi = look.range(170, 245);
   const double scale = std::min(w, h);
@@ -97,6 +128,64 @@ inline void generateCover(const CoverSeed& seed, int w, int h, Cover* out) {
     g[static_cast<size_t>(y) * w + x] = clamp8(lo + (hi - lo) * t);
   };
 
+  if (seed.style & 1) {  // a fractal
+    struct Spot {
+      float x, y, size;  // where to look, and how much of it the shorter side shows
+    };
+    static const Spot kJulia[] = {{-0.4f, 0.6f, 2.4f},   {0.285f, 0.01f, 2.0f}, {-0.7018f, -0.3842f, 2.2f}, {-0.835f, -0.2321f, 2.0f},
+                                  {-0.8f, 0.156f, 2.0f}, {-0.54f, 0.54f, 2.4f}, {-0.123f, 0.745f, 2.2f},    {0.0f, 0.8f, 2.2f}};  // (x, y) is c here
+    static const Spot kMandelbrot[] = {{-0.16f, 1.0405f, 0.05f},   {-0.1011f, 0.9563f, 0.03f}, {-0.5622f, 0.6428f, 0.05f},
+                                       {0.3602f, 0.6413f, 0.02f},  {-1.2561f, 0.3817f, 0.05f}, {0.4245f, 0.2075f, 0.05f},
+                                       {-1.4011f, 0.0f, 0.1f},     {-0.6343f, 0.6795f, 0.06f}, {-0.235f, 0.8272f, 0.02f},
+                                       {0.375f, 0.67f, 0.08f},     {0.4391f, 0.3743f, 0.05f},  {-1.315f, 0.0735f, 0.03f}};
+    static const Spot kShip[] = {{-1.762f, -0.03f, 0.08f}, {-1.625f, -0.015f, 0.06f}, {-1.8615f, -0.0015f, 0.012f}, {-1.941f, -0.001f, 0.012f},
+                                {-1.575f, -0.015f, 0.05f}, {-1.7f, -0.012f, 0.05f}};
+    const int kind = static_cast<int>(seed.style / 2 % kGeneratedFractals);
+    const auto spot = [&](const Spot* list, size_t n) { return list[rng.next() % n]; };
+    const int most = kind == 0 ? 64 : kind == 3 ? 24 : 80;
+    Spot at = kind == 0   ? spot(kJulia, sizeof(kJulia) / sizeof(Spot))
+              : kind == 1 ? spot(kMandelbrot, sizeof(kMandelbrot) / sizeof(Spot))
+              : kind == 2 ? spot(kShip, sizeof(kShip) / sizeof(Spot))
+                          : Spot{0, 0, static_cast<float>(rng.range(1.2, 3.2))};
+    const float size = at.size * static_cast<float>(rng.range(0.7, 1.15));
+    const float turn = kind == 2 ? 0.0f : static_cast<float>(rng.range(0, 6.283));  // (ships stay upright)
+    const float ux = std::cos(turn) * size / static_cast<float>(scale), uy = std::sin(turn) * size / static_cast<float>(scale);
+    const float ox = kind == 3 ? static_cast<float>(rng.range(-0.8, 0.8)) : 0, oy = kind == 3 ? static_cast<float>(rng.range(-0.8, 0.8)) : 0;
+    const float jx = static_cast<float>(rng.range(-0.004, 0.004)), jy = static_cast<float>(rng.range(-0.004, 0.004));
+    const auto value = [&](int x, int y) {
+      const float dx = static_cast<float>(x) - w * 0.5f, dy = static_cast<float>(y) - h * 0.5f;
+      const float px = dx * ux - dy * uy, py = dx * uy + dy * ux;
+      if (kind == 0) return escapeTime(px, py, at.x + jx, at.y + jy, most, false);
+      if (kind == 3) return newtonTime(px + ox, py + oy, most);
+      return escapeTime(0, 0, at.x + px, at.y + py, most, kind == 2);
+    };
+    // A fractal is slow to work out, so a big picture is worked out on a coarser grid (every `step`
+    // pixels) and smoothed up to size: a full screen then takes a Kindle about as long as a cover.
+    int step = 1;
+    while (static_cast<long>(w / step) * (h / step) > 120000) ++step;
+    const int gw = w / step + 2, gh = h / step + 2;
+    std::vector<float> grid(static_cast<size_t>(gw) * gh), sample;
+    for (int y = 0; y < gh; ++y)
+      for (int x = 0; x < gw; ++x) grid[static_cast<size_t>(y) * gw + x] = value(x * step, y * step);
+    // The tones are shared out evenly, going by a sample of the picture, so every fractal has soft greys
+    // from light to dark however deep it goes. What never runs away is the darkest.
+    for (size_t k = 0; k < grid.size(); k += 1 + grid.size() / 4000)
+      if (grid[k] >= 0) sample.push_back(grid[k]);
+    std::sort(sample.begin(), sample.end());
+    for (float& v : grid) {
+      const auto rank = std::lower_bound(sample.begin(), sample.end(), v) - sample.begin();
+      v = v < 0 || sample.empty() ? 0.0f : 1.0f - static_cast<float>(rank) / static_cast<float>(sample.size());
+    }
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x) {
+        const float* at4 = &grid[static_cast<size_t>(y / step) * gw + x / step];
+        const float fx = static_cast<float>(x % step) / step, fy = static_cast<float>(y % step) / step;
+        const float upper = at4[0] + (at4[1] - at4[0]) * fx, lower = at4[gw] + (at4[gw + 1] - at4[gw]) * fx;
+        put(x, y, upper + (lower - upper) * fy);
+      }
+    return;
+  }
+  const int style = static_cast<int>(seed.style / 2 % kGeneratedStyles);
   if (style == 0) {  // flow lines: wavy streams across a soft field
     const double f1 = rng.range(1.5, 4.0) / scale, f2 = rng.range(1.5, 4.0) / scale, ph = rng.range(0, 6.28);
     const double band = rng.range(10, 24);

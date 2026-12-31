@@ -3,7 +3,7 @@ tap 636 850
 tap 1100 1629
 tap 300 1521
 hold 636 560
-tap 200 988
+press AO3 Library
 tap 636 1629
 tap 954 1514
 hold 300 288

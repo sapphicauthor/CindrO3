@@ -1,6 +1,7 @@
 // Tests pinning books for the carousel: toggle on/off, the cap, and that pins persist.
 #include "settings.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -42,6 +43,45 @@ int main(int argc, char** argv) {
     CHECK(s.pinned.size() == cindro3::Settings::kMaxPinned);
     CHECK(!s.togglePin("/b/overflow.epub"));  // full: stays unpinned
     CHECK(s.pinned.size() == cindro3::Settings::kMaxPinned && !s.isPinned("/b/overflow.epub"));
+  }
+
+  {  // The carousel: five books in all, and opening another pushes the oldest off the end.
+    using Books = std::vector<std::string>;
+    cindro3::Settings s;
+    const auto there = [](const std::string& b) { return b != "gone"; };
+    bool asked = false;
+    const auto newest = [&] { asked = true; return Books{"n1", "b", "n2", "n3", "n4", "n5", "n6"}; };
+    for (const char* b : {"a", "b"}) s.touchRecent(b);
+    CHECK((s.carouselBooks(there, newest) == Books{"b", "a", "n1", "n2", "n3"}));  // the newest fill up
+    asked = false;
+    for (const char* b : {"c", "d", "e"}) s.touchRecent(b);
+    CHECK((s.carouselBooks(there, newest) == Books{"e", "d", "c", "b", "a"}) && !asked);  // only opened ones
+    s.touchRecent("f");
+    CHECK((s.carouselBooks(there, newest) == Books{"f", "e", "d", "c", "b"}));  // a, the oldest, is off
+    s.touchRecent("b");
+    CHECK((s.carouselBooks(there, newest) == Books{"b", "f", "e", "d", "c"}));  // read again: to the front
+    s.recent.erase(std::find(s.recent.begin(), s.recent.end(), "e"));  // deleted, or taken off Recents
+    CHECK((s.carouselBooks(there, newest) == Books{"b", "f", "d", "c", "a"}));  // a, pushed off before, is back
+    s.touchRecent("e");
+    for (const char* b : {"c", "d", "e", "f", "b"}) s.touchRecent(b);
+    s.touchRecent("gone");
+    CHECK((s.carouselBooks(there, newest) == Books{"b", "f", "e", "d", "c"}));  // a missing file has no place
+    s.togglePin("a");
+    CHECK((s.carouselBooks(there, newest) == Books{"a", "b", "f", "e", "d"}));  // a pin is one of the five
+    s.touchRecent("g");
+    s.touchRecent("h");
+    CHECK((s.carouselBooks(there, newest) == Books{"a", "h", "g", "b", "f"}));  // and doesn't cycle out
+    for (const char* b : {"p2", "p3", "p4", "p5"}) s.togglePin(b);
+    CHECK((s.carouselBooks(there, newest) == Books{"a", "p2", "p3", "p4", "p5"}));  // five pins fill it
+    CHECK(!s.togglePin("p6") && !s.isPinned("p6"));
+    s.pinned = {"1", "2", "3", "4", "5", "6", "7"};  // pinned before 0.32.5, when 12 could be
+    s.path = cfg;
+    CHECK(s.save());
+    cindro3::Settings again;
+    again.load(cfg);
+    CHECK(again.pinned.size() == 7 && (again.carouselBooks(there, newest) == Books{"1", "2", "3", "4", "5"}));
+    again.togglePin("2");
+    CHECK((again.carouselBooks(there, newest) == Books{"1", "3", "4", "5", "6"}));  // the next one comes up
   }
 
   {  // The rename (0.24.0): the old aveso3 data folder becomes cindro3, whole, once, never over one.

@@ -55,7 +55,8 @@ class RuntimeGlyphSource {
   virtual int16_t advance(uint32_t codepoint, uint16_t pixelSize) = 0;
 };
 
-class DisplayTarget final : public DrawTarget {
+// (CindrO3: not final, so its simulator can check what is drawn: src/layout_check.h.)
+class DisplayTarget : public DrawTarget {
  public:
   // Logical font slots. ThemeTokens.fontSmall/Body/Title are just FontId values
   // the app assigns; they index these slots. All default to the bundled font.
@@ -433,12 +434,32 @@ class DisplayTarget final : public DrawTarget {
     }
   }
 
-  // Pen advance for a codepoint, mapping the ellipsis to three dots and unknown
+  // Whether a font can draw a codepoint, from its bitmap or its runtime source.
+  bool covers(const BitmapFont& f, const uint32_t cp) const {
+    if (glyphFor(f, cp)) return true;
+    uint16_t size;
+    RuntimeGlyphSource* source = sourceFor(f, size);
+    return source && source->advance(cp, size) > 0;
+  }
+
+  // What stands in for U+2026 HORIZONTAL ELLIPSIS: three periods, or an em dash
+  // in a font without a period ("" if it has neither).
+  const char* ellipsisText(const BitmapFont& f) const {
+    return covers(f, '.') ? "..." : covers(f, 0x2014) ? "\xE2\x80\x94" : "";
+  }
+
+  // Pen advance for a codepoint, mapping the ellipsis to ellipsisText() and unknown
   // codepoints to a visible missing-glyph box — consistent with drawRun().
   int16_t runAdvance(const BitmapFont& f, const uint32_t cp) const {
-    if (cp == 0x2026) {  // U+2026 HORIZONTAL ELLIPSIS -> "..."
-      const FontGlyph* dot = glyphFor(f, '.');
-      return static_cast<int16_t>(dot ? dot->xAdvance * 3 : 0);
+    if (cp == 0x2026) {
+      const char* s = ellipsisText(f);
+      int16_t width = 0;
+      while (*s) {
+        uint32_t c;
+        s += decodeUtf8(s, c);
+        width = static_cast<int16_t>(width + runAdvance(f, c));
+      }
+      return width;
     }
     const FontGlyph* g = glyphFor(f, cp);
     if (g) return g->xAdvance;
@@ -494,8 +515,8 @@ class DisplayTarget final : public DrawTarget {
       uint32_t cp;
       s += decodeUtf8(s, cp);
       if (cp == 0x2026) {
-        const FontGlyph* dot = glyphFor(f, '.');
-        if (dot) for (int i = 0; i < 3; ++i) { drawGlyph(f, *dot, penX, baseline, ink, inkColor); penX += dot->xAdvance; }
+        drawRun(f, ellipsisText(f), penX, baseline, ink, inkColor);
+        penX = static_cast<int16_t>(penX + runAdvance(f, cp));
         continue;
       }
       const FontGlyph* g = glyphFor(f, cp);

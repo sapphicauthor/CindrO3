@@ -12,6 +12,10 @@
 
 namespace cindro3 {
 
+// Rows at the bottom of the panel's memory that the glass doesn't show: the Paperwhite 2024 has 1696 rows
+// and shows 1680. For centring things in what you can see.
+inline int hiddenRows(int width, int height) { return width == 1272 && height == 1696 ? 16 : 0; }
+
 struct Hardware {
   bool frontlight = true;  // a light at all (the Kindle 2014 and 2016 have none)
   bool warmth = true;      // a warm (amber) light: Paperwhite 5 and 6, Oasis 3, Scribe, Colorsoft

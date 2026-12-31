@@ -2,7 +2,7 @@
 //
 // A cover is the picture the book names as its cover (EPUB "cover-image"). It's decoded by the book
 // engine at exactly the size it's shown (keeping its shape), as gray, and saved in the book's cache
-// folder (cover-<height>.pgm), so it's only made once. It's drawn with an ordered dither, like
+// folder (art-<width>x<height>.pgm), so it's only made once. It's drawn with an ordered dither, like
 // pictures inside books. Books without a cover get a plain card with their title.
 //
 // The book's title and author are saved too (DATA/books/<id>.cfg), so the carousel can show them
@@ -33,7 +33,9 @@ std::string fileExtension(const std::string& path);
 bool loadCover(const std::string& bookPath, const std::string& dataDir, uint16_t maxWidth, uint16_t height, Cover* out);
 
 // Draws a gray picture into a 1-bit screen (set bit = white) at (x, y), dithered, clipped to the
-// screen. `bufferWidth`/`bufferHeight` are the screen's size.
-void drawGray(uint8_t* buffer, int bufferWidth, int bufferHeight, int rowBytes, const Cover& cover, int x, int y);
+// screen. `bufferWidth`/`bufferHeight` are the screen's size. Only the columns from `left` up to `right`
+// are drawn.
+void drawGray(uint8_t* buffer, int bufferWidth, int bufferHeight, int rowBytes, const Cover& cover, int x, int y,
+              int left = 0, int right = 32767);
 
 }  // namespace cindro3

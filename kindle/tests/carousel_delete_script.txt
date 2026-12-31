@@ -1,0 +1,13 @@
+press AO3 Library
+tap 636 1629
+tap 954 1514
+hold 300 288
+tap 888 1080
+swipe right 20 900
+swipe right 20 900
+swipe left 636 560
+swipe left 636 560
+swipe left 636 560
+swipe left 636 560
+swipe left 636 560
+up

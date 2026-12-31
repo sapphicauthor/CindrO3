@@ -1,3 +1,3 @@
-tap 200 1388
+press Return to Kindle
 tap 636 560
 up

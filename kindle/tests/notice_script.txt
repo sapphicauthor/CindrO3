@@ -1,4 +1,4 @@
-tap 200 988
+press AO3 Library
 tap 636 1629
 tap 954 1514
 tap 300 369

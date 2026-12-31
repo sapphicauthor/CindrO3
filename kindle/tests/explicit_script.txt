@@ -1,0 +1,10 @@
+press AO3 Library
+tap 636 1629
+tap 318 1514
+wait 500
+wait 500
+tap 636 1623
+tap 636 1629
+tap 318 1620
+tap 636 400
+up

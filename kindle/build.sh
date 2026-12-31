@@ -3,6 +3,7 @@
 #
 #   ./build.sh host      the app for this computer (draws to pictures; for previews and tests)
 #   ./build.sh test      gesture tests + a scripted run of the host app
+#   ./build.sh models    just the check that every screen fits every Kindle's screen
 #   ./build.sh books     the test books (out/books), made from the FreeInk SDK's samples
 #   ./build.sh kindle    the app for the Kindle (armhf), with Zig as the cross compiler
 #   ./build.sh package   the KPM package: out/cindro3_<version>_kindlehf.kpkg
@@ -10,7 +11,8 @@
 #   ./build.sh kpm       build the package and add it to the KPM repository in ../kpm
 #
 # FREEINK_SDK points at the FreeInk SDK (default: the copy in third_party/freeink-sdk, with CindrO3's
-# one change already applied: LayoutParams::skipBlankParagraphs).
+# four small changes already applied: LayoutParams::skipBlankParagraphs, ellipsisText(), a DisplayTarget
+# that can be extended, and FreeInkApp::interactions()).
 set -eu
 cd "$(dirname "$0")"
 FREEINK_SDK=${FREEINK_SDK:-"third_party/freeink-sdk"}
@@ -150,6 +152,8 @@ build_tests() {
   out/test_pins out/test-pins.cfg
   c++ "${COMMON[@]}" tests/test_list_scroll.cpp -o out/test_list_scroll
   out/test_list_scroll
+  c++ "${COMMON[@]}" tests/test_ellipsis.cpp "$UI/src/FreeInkUI.cpp" -o out/test_ellipsis
+  out/test_ellipsis
   c++ "${COMMON[@]}" tests/test_outline.cpp -o out/test_outline
   out/test_outline
   c++ "${COMMON[@]}" tests/test_touch.cpp -o out/test_touch
@@ -258,15 +262,31 @@ build_tests() {
     echo "FAILED: the AO3 Library's sort drop-down / tag tap (see out/ao3t.log, out/ao3t-data/ao3/view.cfg)" >&2
     exit 1
   fi
-  # The library scrolls as one list, on five Kindles' screens (side by side): quick swipes and a slow
-  # drag go through 12 fics to the end and round to the top, and every screen is full down to the Menu
+  # Explicit, in the library's menu: only the fic rated Explicit is listed, still so after closing and
+  # reopening the app, until the button is tapped again.
+  find out -maxdepth 1 -name 'expl*' -exec rm -rf {} +
+  CINDRO3_BOOKS=out/ao3-books out/cindro3-host --host out/expl tests/explicit_script.txt > /dev/null 2> out/expl.log
+  local on_kept=$(grep -c '^explicit_only=1$' out/expl-settings.cfg)
+  printf 'tap 636 1629\ntap 318 1620\nup\n' > out/expl-off.txt
+  cp "$(ls out/expl-0*.pgm | tail -1)" out/expl-last.pgm
+  CINDRO3_BOOKS=out/ao3-books out/cindro3-host --host out/expl out/expl-off.txt > /dev/null 2> out/explb.log
+  if grep -q "ao3: explicit only on: 1 books" out/expl.log && [ "$on_kept" = 1 ] &&
+    same_picture out/expl-last.pgm out/expl-001.pgm && grep -q "ao3: explicit only off: [2-9] books" out/explb.log &&
+    grep -q '^explicit_only=0$' out/expl-settings.cfg; then
+    echo "ao3: Explicit lists only fics rated Explicit, until it's tapped again"
+  else
+    echo "FAILED: the AO3 Library's Explicit button (see out/expl.log, out/explb.log)" >&2
+    exit 1
+  fi
+  # The library scrolls as one list, on the seven Kindles' screens (side by side): quick swipes and a slow
+  # drag, four fics at a time, go through 12 fics to the end and round to the top, and every screen is full down to the Menu
   # line (tests/check_scroll.py).
   find out -maxdepth 1 -name 'll*' -exec rm -rf {} +
   mkdir -p out/ll-books
   local n size w h up
   for n in 01 02 03 04 05 06 07 08 09 10 11 12; do cp "out/ao3-books/Lantern Tide.epub" "out/ll-books/Fic $n.epub"; done
   CINDRO3_BOOKS=out/ll-books out/cindro3-host --host out/ll out/ao3s-index.txt > /dev/null 2> out/ll.log
-  local screens=(1272x1696@300 1236x1648@300 1072x1448@300 600x800@167 1860x2480@300)
+  local screens=(1272x1696@300 1264x1680@300 1236x1648@300 1072x1448@300 600x800@167 1860x2480@300 1980x2640@300)
   for size in "${screens[@]}"; do
     w=${size%%x*} h=${${size#*x}%@*}
     cp -R out/ll-data "out/ll$w-data"
@@ -286,7 +306,7 @@ build_tests() {
       exit 1
     fi
   done
-  echo "ao3: the library scrolls and loops with no gap above the Menu, on 5 screens from 600 x 800 to 1860 x 2480"
+  echo "ao3: the library scrolls and loops with no gap above the Menu, on 7 screens from 600 x 800 to 1980 x 2640"
   # Opened a fic by mistake: on its first page, a swipe in from the left edge goes back to the AO3
   # Library it was opened from.
   find out -maxdepth 1 -name 'eb-*' -exec rm -rf {} +
@@ -489,7 +509,7 @@ build_tests() {
   CINDRO3_BOOKS=out/ixnever-books out/cindro3-host --host out/ixnever tests/index_script.txt > /dev/null 2>> out/ixnever.log
   cp -R out/ao3-books out/ixauto-books
   printf 'auto_index=1\n' > out/ixauto-settings.cfg
-  printf 'tap 200 988\nwait 500\nwait 500\n' > out/ixauto-script.txt
+  printf 'press AO3 Library\nwait 500\nwait 500\n' > out/ixauto-script.txt
   CINDRO3_BOOKS=out/ixauto-books out/cindro3-host --host out/ixauto out/ixauto-script.txt > /dev/null 2> out/ixauto.log
   if grep -q "ao3: indexing 1 books" out/ixfolder.log && grep -q "ao3: indexing 4 books" out/ixnever.log &&
     [ "$kept" = 1 ] && grep -q "^out/ixnever-books/Longfic/The Long Road Home.epub	2	1$" out/ixnever-data/ao3/marks.tsv &&
@@ -649,7 +669,7 @@ build_tests() {
   find out -maxdepth 1 -name 'del-*' -exec rm -rf {} +  # (a bare glob errors in zsh when nothing matches)
   mkdir -p out/del-books/Salt_and_Starlight.sdr
   cp out/books/Salt_and_Starlight.epub out/del-books/
-  echo "notes" > out/del-books/Salt_and_Starlight.sdr/metadata.epub.lua
+  echo "notes" > out/del-books/Salt_and_Starlight.sdr/notes.txt
   CINDRO3_BOOKS=out/del-books out/cindro3-host --host out/del tests/delete_script.txt > /dev/null 2> out/del.log
   if grep -q "book: deleted" out/del.log && [ -z "$(ls -A out/del-books)" ] &&
     [ -z "$(ls -A out/del-data/books 2>/dev/null)" ] && [ -z "$(ls -A out/del-data/cache 2>/dev/null)" ] &&
@@ -729,6 +749,36 @@ build_tests() {
     echo "home: Books on Home: Hidden shows no book (and no book cover behind Home)"
   else
     echo "FAILED: Books on Home: Hidden (see out/hh.log)" >&2
+    exit 1
+  fi
+  # The carousel is a ring of five books, however many have been opened: five swipes come back around.
+  find out -maxdepth 1 \( -name 'cr-*' -o -name 'crd-*' -o -name 'crf-*' \) -exec rm -rf {} +
+  { echo "screen=home"; local at=0 book
+    for book in out/books/*_*.epub out/books/omnibus.epub; do echo "recent_$at=$book"; at=$((at + 1)); done
+  } > out/cr-settings.cfg
+  out/cindro3-host --host out/cr tests/carousel_script.txt > out/cr.txt 2> out/cr.log
+  if [ "$(grep -c '^recent_[0-9]*=out' out/cr-settings.cfg)" -ge 7 ] && [ -e out/cr-006.pgm ] &&
+    same_picture out/cr-001.pgm out/cr-006.pgm && ! same_picture out/cr-001.pgm out/cr-005.pgm &&
+    ! same_picture out/cr-001.pgm out/cr-002.pgm; then
+    echo "home: the carousel holds the last five books"
+  else
+    echo "FAILED: the home carousel's five books (see out/cr.log, out/cr-*.pgm)" >&2
+    exit 1
+  fi
+  # Deleting one of the five clears it from the carousel, and the last book pushed off comes back: Home
+  # is then the same, all the way round, as a fresh start with only the other books.
+  mkdir -p out/cr-books && cp out/books/*_*.epub out/books/omnibus.epub out/cr-books/
+  sed 's|=out/books/|=out/cr-books/|' out/cr-settings.cfg | grep -E '^(screen|recent_[0-9]*)=.' > out/crd-settings.cfg
+  CINDRO3_BOOKS=out/cr-books out/cindro3-host --host out/crd tests/carousel_delete_script.txt > out/crd.txt 2> out/crd.log
+  grep -v '^recent_0=' <(sed 's|=out/books/|=out/cr-books/|' out/cr-settings.cfg | grep -E '^(screen|recent_[0-9]*)=.') > out/crf-settings.cfg
+  CINDRO3_BOOKS=out/cr-books out/cindro3-host --host out/crf tests/carousel_script.txt > out/crf.txt 2> out/crf.log
+  local -a crd=(out/crd-*.pgm(N)) crf=(out/crf-*.pgm(N))
+  local same=0 i
+  for i in 1 2 3 4 5 6; do same_picture "${crd[-i]:-none}" "${crf[-i]:-none}" 2>/dev/null && same=$((same + 1)); done
+  if grep -q "book: deleted" out/crd.log && [ ! -e out/cr-books/A_Map_of_Small_Rains.epub ] && [ "$same" = 6 ]; then
+    echo "home: a deleted book leaves the carousel, and the last one pushed off comes back"
+  else
+    echo "FAILED: deleting a book on the carousel (see out/crd.log, out/crd-*.pgm; $same of 6 screens match)" >&2
     exit 1
   fi
   # Sleep and wake: the power button blanks the screen (white, with only "CindrO3 / Kindles are for
@@ -838,6 +888,19 @@ build_tests() {
   else
     echo "fonts: skipped (set AVESO3_FONTS to AvesO3's lib/EpdFont/builtinFonts/source to run it)"
   fi
+  check_models
+}
+
+# Every screen of the app, at the size of every Kindle it's for (tests/check_models.py; about half a
+# minute). `./build.sh models [NAME]` runs just this, once ./build.sh test has made its pictures.
+check_models() {
+  if python3 -I tests/check_models.py "$@" > out/models.txt 2>&1; then
+    echo "models: $(cat out/models.txt)"
+  else
+    echo "FAILED: some screens don't fit some Kindles (out/cm-*.txt):" >&2
+    cat out/models.txt >&2
+    exit 1
+  fi
 }
 
 build_kindle() {
@@ -845,8 +908,7 @@ build_kindle() {
   # glibc, so the program runs on the Kindle's own C library. Its C++ library is linked in.
   # The CPU is the Cortex-A9, the oldest core on a hard-float Kindle (Paperwhite 4, Kindle 2019):
   # it has no hardware divide and only VFPv3, so code built for the A7 (as before 0.32.1) dies there
-  # with "Illegal instruction". A9 code runs on every later core. (KOReader's kindlehf target makes
-  # the same choice for the same reason.)
+  # with "Illegal instruction". A9 code runs on every later core.
   local target="arm-linux-gnueabihf.2.17"
   local cpu="-mcpu=cortex_a9"
   # FBInk's library lives in its own folder: rebuild it whenever the target changes.
@@ -917,9 +979,10 @@ build_package() {
   mkdir -p "$stage/fonts"
   cp src/fonts/*.ttf src/fonts/UFL.txt src/fonts/OFL.txt src/fonts/OFL-PixelifySans.txt "$stage/fonts/"
   chmod +x "$stage"/*.sh "$stage/bin/cindro3"
-  # A .kpkg is a gzip tar with manifest.json at its root.
+  # A .kpkg is a gzip tar with manifest.json at its root. Its files belong to root, as everything on the
+  # Kindle does, and not to whoever built it (tar would write their user name into the package).
   local kpkg="out/cindro3_${VERSION}_kindlehf.kpkg"
-  (cd "$stage" && COPYFILE_DISABLE=1 tar --format ustar -czf "../../../$kpkg" manifest.json *.sh bin data fonts LICENSE.FBInk)
+  (cd "$stage" && COPYFILE_DISABLE=1 tar --format ustar --uid 0 --gid 0 --uname root --gname root -czf "../../../$kpkg" manifest.json *.sh bin data fonts LICENSE.FBInk)
   echo "built $kpkg"
   tar -tzf "$kpkg"
 }
@@ -1037,11 +1100,12 @@ build_screenshots() {
 case "${1:-host}" in
   host) build_host ;;
   test) build_tests ;;
+  models) shift; build_host; make_test_books; check_models "$@" ;;
   books) make_test_books && ls out/books ;;
   kindle) build_kindle ;;
   package) build_package ;;
   install) build_install ;;
   kpm) build_kpm ;;
   screenshots) build_screenshots ;;
-  *) echo "usage: $0 host|test|books|kindle|package|install|kpm|screenshots" >&2; exit 2 ;;
+  *) echo "usage: $0 host|test|models|books|kindle|package|install|kpm|screenshots" >&2; exit 2 ;;
 esac

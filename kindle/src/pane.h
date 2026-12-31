@@ -218,6 +218,10 @@ void buildPane(ScreenType& screen, const PaneSettings& settings, const Frontligh
   ui::TextStyle body;
   body.font = ui::FONT_SLOT_BODY;
   body.align = ui::TextAlign::Center;
+  // All of them in the small font, if a wide font's words wouldn't fit a tile.
+  const int room = (screen.body().width - (kPaneColumns - 1) * paneTileGap()) / kPaneColumns - 2 * theme.spaceMd;
+  for (int i = 0; i < count; ++i)
+    if (screen.target().measureText(ui::FONT_SLOT_BODY, items[i].label, body).width > room) body.font = ui::FONT_SLOT_SMALL;
   grid.text = body;
   screen.tileGrid(grid);
 }

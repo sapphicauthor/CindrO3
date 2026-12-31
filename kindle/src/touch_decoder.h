@@ -2,15 +2,14 @@
 // per SYN_REPORT. Pure (no hardware), so every Kindle's way of reporting touches can be unit-tested
 // on a computer (tests/test_touch.cpp); kindle_input.cpp feeds it from the real device.
 //
-// Kindle touch panels report in three ways (device behaviour as documented by KOReader's Kindle
-// support, used here as a reference):
+// Kindle touch panels report in three ways:
 //   - Multi-touch "protocol B" (most Kindles, the Paperwhite 6 included): ABS_MT_SLOT picks a finger,
 //     ABS_MT_TRACKING_ID >= 0 puts it down, -1 lifts it. Up to kMaxSlots slots are followed (a driver
 //     may put even a lone finger in slot 2 or higher); the frame reports the first two fingers down.
 //   - Multi-touch without slots (the Kindle 2019, "snow" panels): no ABS_MT_SLOT axis, the tracking id
 //     names the finger, and a lift is never reported by tracking id, only by BTN_TOUCH 0. Some later
 //     units of the same model send -1 like protocol B (a -1 there just ends the frame's list). Tracking ids are given slots through a small
-//     table (KOReader saw 0 and 1; anything else still works). In a frame that names fingers by
+//     table (0 and 1 are usual; anything else still works). In a frame that names fingers by
 //     tracking id, a finger it leaves out has lifted (these panels repeat every finger still down);
 //     a frame that names none (a plain move) keeps them all.
 //   - Single touch (old panels): ABS_X / ABS_Y and BTN_TOUCH.
