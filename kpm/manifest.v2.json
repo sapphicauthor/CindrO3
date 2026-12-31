@@ -10,42 +10,6 @@
       "description": "CindrO3: an AO3-focused e-reader for Kindle, a fork of AvesO3. An AO3 Library indexed from your fics, a Dashboard, an EPUB/TXT reader, PIN Lock and private sleep, the pull-down pane, and whimsical pixel art.",
       "artifacts": [
         {
-          "url": "packages/cindro3/artifacts/cindro3_0.32.0_kindlehf.kpkg",
-          "version": [
-            0,
-            32,
-            0
-          ],
-          "dependencies": [],
-          "supported_platforms": [
-            "kindlehf"
-          ]
-        },
-        {
-          "url": "packages/cindro3/artifacts/cindro3_0.32.2_kindlehf.kpkg",
-          "version": [
-            0,
-            32,
-            2
-          ],
-          "dependencies": [],
-          "supported_platforms": [
-            "kindlehf"
-          ]
-        },
-        {
-          "url": "packages/cindro3/artifacts/cindro3_0.32.3_kindlehf.kpkg",
-          "version": [
-            0,
-            32,
-            3
-          ],
-          "dependencies": [],
-          "supported_platforms": [
-            "kindlehf"
-          ]
-        },
-        {
           "url": "packages/cindro3/artifacts/cindro3_0.32.9_kindlehf.kpkg",
           "version": [
             0,

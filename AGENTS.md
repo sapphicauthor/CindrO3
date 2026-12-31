@@ -377,7 +377,8 @@ Lock, the pull-down pane, private sleep with the pixel-art wake scene, pixel-art
 Pixelify Sans, and the built-in User Manual. Send to AvesO3 is planned, not built (see README).
 
 **Releases:** 0.32.2 (with 0.32.1), 0.32.3 and 0.32.9 (with 0.32.4 to 0.32.8) were published on 2026-12-31;
-the owner has tried them on their PW6 and they run well. Still open: a 2021 Paperwhite 5 on firmware 5.16.7 showed "a flash, then
+the owner has tried them on their PW6 and they run well. The KPM repository starts at 0.32.9: the older
+packages were taken out the same day (don't put them back). Still open: a 2021 Paperwhite 5 on firmware 5.16.7 showed "a flash, then
 a white screen" on 0.32.0. That tester may not be reachable, so any PW5's `cindro3.log` from the
 current version will do; the `start:` lines and any `screen: refresh ... failed` say
 where it stops (`docs/DEVICES.md` → "The Paperwhite 5 report"). Never write that a model works

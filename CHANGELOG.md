@@ -10,7 +10,9 @@ Every change to the project, newest first. The native app's version is in
 - **0.32.9 is out,** with everything from 0.32.4 on (below), on GitHub and in the KPM repository: type
   `;kpm update`, then `;kpm install cindro3`. It has been tried on a Paperwhite (2024) and runs well
   there. The other Kindles are still untested: they've only been checked in the simulator.
-- **Packages** list their files as the Kindle's own (root), not under the user name of whoever built them.
+- **The older packages are gone** (0.32.0, 0.32.2 and 0.32.3): 0.32.9 replaces them, and `;kpm install cindro3`
+  gets it whichever one you have.
+- **Packages** list their files as the Kindle's own (root).
 - **Docs:** the README, HOWTO (the built-in User Manual), roadmap and `docs/DEVICES.md` are up to date with it.
 
 ### Native app 0.32.9: covers keep their own shape on Home
