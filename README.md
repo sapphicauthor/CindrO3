@@ -38,11 +38,12 @@ from research into how each one works, automated checks and a simulator, not fro
 | Paperwhite (2021) | **Not sure:** one owner got a white screen on 0.32.0, and the cause isn't known yet |
 | Paperwhite (2015) and older, Kindle (2016) and older, Voyage, Oasis (2016 and 2017) | No: their firmware stops before 5.16.3 |
 
-If you try one of the untested ones, please [open an issue](https://github.com/sapphicauthor/CindrO3/issues)
+**Have a Paperwhite (2021)?** Your log would help the most, whether CindrO3 works on it or not. If you
+try any of the untested ones, please [open an issue](https://github.com/sapphicauthor/CindrO3/issues)
 and say how it went, good or bad. [What to include](HOWTO.md#if-something-goes-wrong) is in the
 how-to, and the details for each model are in [`docs/DEVICES.md`](docs/DEVICES.md).
 
-## What's new in 0.32.2
+## What's new in 0.32
 
 - **More Kindles:** the app no longer uses processor instructions the Paperwhite (2018) and Kindle
   (2019) don't have, and it understands the Kindle (2019)'s touchscreen.
@@ -53,6 +54,9 @@ how-to, and the details for each model are in [`docs/DEVICES.md`](docs/DEVICES.m
   bookmarks carry over.
 - **It says what went wrong:** a message on the screen if CindrO3 stops or the firmware is too old,
   and a more useful log (still without your books' names or your serial number).
+- **The AO3 Library scrolls:** one long list that fills the whole screen, instead of pages with a gap
+  at the bottom. Swipe further to go further; at the end it loops back to the start.
+- **PIN pad:** the corner key now says **Back**, which fits on it (it was a cut-off "Cancel").
 
 Everything else is in the [changelog](CHANGELOG.md).
 
@@ -71,9 +75,26 @@ Type each line into the Kindle's **search bar** and press Enter:
 ```
 
 Then tap **CindrO3** in your Kindle library (it can take a moment to appear), or type
-`;kpm launch cindro3`. To update later: `;kpm update`, then `;kpm upgrade`.
+`;kpm launch cindro3`.
 
 No Wi-Fi? See [installing over USB](HOWTO.md#install-or-update-cindro3).
+
+## Update
+
+Close CindrO3 (**Return to Kindle** on its home screen), then type these into the Kindle's search bar:
+
+```text
+;kpm update
+;kpm install cindro3
+```
+
+- `;kpm update` looks for new versions.
+- `;kpm install cindro3` installs the newest CindrO3 over the one you have.
+- To update **everything** you've installed with KPM at once, use `;kpm upgrade` as the second line
+  instead.
+
+Your settings, PIN, library, bookmarks and reading places are kept. Installed over USB?
+[Update the same way](HOWTO.md#install-or-update-cindro3), with the newer file.
 
 ## More
 

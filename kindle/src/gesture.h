@@ -92,6 +92,7 @@ class GestureClassifier {
   // Call once per loop: returns what happened since the last call.
   freeink::ui::InputSnapshot poll(uint32_t nowMs) {
     freeink::ui::InputSnapshot s;
+    dragY_ = 0;
     if (pendingPress_) {
       pendingPress_ = false;
       s.touchPressed = true;
@@ -118,6 +119,10 @@ class GestureClassifier {
     if (pendingUp_) {
       pendingUp_ = false;
       const uint32_t duration = upMs_ - startMs_;
+      if (!longFired_ && std::abs(dy) >= t_.swipeMinPx && std::abs(dy) > std::abs(dx)) {
+        dragY_ = dy;
+        dragStartY_ = startY_;
+      }
       if (longFired_) {
         // already reported
       } else if (std::abs(dx) >= t_.swipeMinPx && std::abs(dx) > std::abs(dy) && duration <= t_.swipeMaxMs) {
@@ -149,6 +154,11 @@ class GestureClassifier {
   int swipeStartY() const { return swipeStartY_; }
   int swipeStartX() const { return swipeStartX_; }  // (x), e.g. a swipe in from the left edge
 
+  // For scrolling: how far a finger that lifted just now had moved up (negative) or down, however
+  // slowly (a swipe has to be quick); 0 at every other poll. And where it started (y).
+  int dragY() const { return dragY_; }
+  int dragStartY() const { return dragStartY_; }
+
  private:
   GestureThresholds t_;
   bool down_ = false;
@@ -159,6 +169,7 @@ class GestureClassifier {
   uint32_t upMs_ = 0;
   int startX_ = 0, startY_ = 0, lastX_ = 0, lastY_ = 0;
   int swipeStartY_ = -1, swipeStartX_ = -1;
+  int dragY_ = 0, dragStartY_ = -1;
   bool pinchActive_ = false;
   bool pinchEnded_ = false;
   int pinchStartSep_ = 0;

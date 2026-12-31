@@ -70,6 +70,40 @@ int main() {
     auto s = g.poll(910);
     CHECK(!s.swipeLeft);
   }
+  {  // Scrolling: how far a finger went up or down, quick or slow, told once
+    cindro3::GestureClassifier g(t);
+    g.down(0, 600, 1200);
+    g.poll(10);
+    g.move(610, 800);
+    g.poll(100);
+    CHECK(g.dragY() == 0);  // not while it's still down
+    g.up(200);
+    auto s = g.poll(210);
+    CHECK(s.next && g.dragY() == -400 && g.dragStartY() == 1200);
+    g.poll(220);
+    CHECK(g.dragY() == 0);
+    g.down(1000, 600, 500);  // too slow for a swipe, but it still scrolls
+    g.move(600, 900);
+    g.up(2500);
+    s = g.poll(2510);
+    CHECK(!s.prev && !s.touchReleased && g.dragY() == 400 && g.dragStartY() == 500);
+    g.down(3000, 600, 500);  // sideways, or hardly at all: no scrolling
+    g.move(900, 600);
+    g.up(3100);
+    g.poll(3110);
+    CHECK(g.dragY() == 0);
+    g.down(4000, 600, 500);
+    g.move(600, 540);
+    g.up(4100);
+    s = g.poll(4110);
+    CHECK(s.touchReleased && g.dragY() == 0);
+    g.down(5000, 600, 500);  // a long press, then a slide: the long press was all it meant
+    g.poll(5600);
+    g.move(600, 900);
+    g.up(5900);
+    g.poll(5910);
+    CHECK(g.dragY() == 0);
+  }
   {  // A held finger that drifts ~5 mm (60 px at 300 dpi) is still a long press on the Kindle
     cindro3::GestureClassifier g(t);
     g.down(0, 500, 500);

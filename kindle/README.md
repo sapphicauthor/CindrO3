@@ -45,7 +45,9 @@ The simulator runs the real app on the Mac: scripts in `tests/*_script.txt` tap,
 wake it, and the tests check its log and the frames it draws. View a frame with
 `python3 -I ../tools/pgm2png.py out/NAME.pgm frame.png`. To see another Kindle's screen, put
 `CINDRO3_SCREEN=600x800@167` (width x height @ dpi) in front of `out/cindro3-host --host ...`.
-The test books and fics are all generated: none are real.
+The test books and fics are all generated: none are real. The font checks need AvesO3's font sources:
+set `AVESO3_FONTS` to `lib/EpdFont/builtinFonts/source` in a copy of AvesO3, or they're skipped.
+Everything builds into `out/`, which is safe to delete.
 
 Over USB, a newer Kindle connects like a phone (MTP), and it leaves USB mode as soon as a connection
 closes, so `./build.sh install` does all its copying in one session (`../tools/kindle_sync.c`). Keep
@@ -56,7 +58,7 @@ the screen awake and other USB apps (like Send to Kindle) closed.
 1. Bump `version` in `package/manifest.json` and add a `CHANGELOG.md` entry.
 2. `./build.sh test`, then `./build.sh kpm`: this adds `cindro3_<version>_kindlehf.kpkg` to
    `../kpm/packages/cindro3/artifacts/` and rewrites `../kpm/manifest.v2.json`.
-3. Commit and push. Kindles get it with `;kpm update` then `;kpm upgrade`.
+3. Commit and push. Kindles get it with `;kpm update` then `;kpm install cindro3`.
 
 ## How it works
 

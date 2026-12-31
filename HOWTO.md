@@ -36,8 +36,18 @@ went (see **Reporting a problem** under [If something goes wrong](#if-something-
 ```
 
 Then tap **CindrO3** in your Kindle library (the shortcut can take a moment to appear), or type
-`;kpm launch cindro3`. You only add the repository once. **To update:** `;kpm update`, then
-`;kpm upgrade`.
+`;kpm launch cindro3`. You only add the repository once.
+
+**To update over Wi-Fi:** close CindrO3 first (**Return to Kindle**), then type these into the search
+bar:
+
+```text
+;kpm update
+;kpm install cindro3
+```
+
+The first looks for new versions; the second installs the newest CindrO3 over the one you have. To
+update everything you've installed with KPM at once, use `;kpm upgrade` as the second line instead.
 
 **Over USB (no Wi-Fi):**
 
@@ -49,6 +59,9 @@ Then tap **CindrO3** in your Kindle library (the shortcut can take a moment to a
 4. Copy `CindrO3.sh` from them into the Kindle's `documents` folder too: that's the library
    shortcut.
 5. Eject the Kindle and tap **CindrO3** in the library.
+
+**To update over USB:** close CindrO3, then do the same steps with the newer file, replacing the old
+files.
 
 Updating keeps everything: your settings, PIN, AO3 Library, bookmarks and reading places live in
 the `cindro3` folder on the Kindle, which installing never touches.
@@ -103,7 +116,10 @@ CindrO3 reads the EPUB and TXT files on your Kindle: anything you download from 
     unfinished), words and the date it was updated.
   - **Other books are listed too,** in the same order: EPUBs that aren't AO3 downloads and TXT files
     show their cover (or their file type in a box), title, author, chapters and words.
-  - **Tap** a fic to read it (an unread fic becomes **Reading**). Swipe up or down for more pages.
+  - **Tap** a fic to read it (an unread fic becomes **Reading**). Swipe up or down
+    to scroll: the further you swipe, the further it goes, and a fic cut off at the bottom comes to
+    the top. It loops, so swiping on from the end brings you back to the start, and the other way
+    round.
   - **Long-press** a fic for its menu: **Mark as Favorite**, **Mark for Later**, **Show AO3 Page
     QR** (scan it with your phone to open the fic on AO3), **Show Series**, **Book Status** (Unread,
     Reading, Finished, Waiting for Chapter, New Chapter Available), **Reindex Book**, and **Delete**.
@@ -210,7 +226,7 @@ CindrO3 reads the EPUB and TXT files on your Kindle: anything you download from 
     shoulder. A wrong PIN just clears; **Exit** in the pad's corner closes the app instead. Left
     alone for 20 seconds after waking, the Kindle goes back to sleep.
   - **Deleting a book** also asks for the PIN while PIN Lock is on (after you answer Yes);
-    **Cancel** keeps the book.
+    **Back** keeps the book.
   - Only a scrambled (hashed) form of the PIN is saved. Forgot it? Connect the Kindle to a computer
     and delete the `pin_` lines from `cindro3/settings.cfg`. (It keeps the app private from a quick
     look; the books themselves can still be read over USB.)

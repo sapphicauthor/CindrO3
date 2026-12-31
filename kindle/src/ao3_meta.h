@@ -5,7 +5,7 @@
 //   * epubs downloaded from AO3 itself (the "preface" page uses <dt>Label:</dt><dd>value</dd>)
 //   * Calibre + FanFicFare epubs (the "title page" uses <b>Label:</b> value<br/>)
 //
-// Pure string code (no engine, no files), unit-tested on a computer with the plugin's own fixtures
+// Pure string code (no engine, no files), unit-tested on a computer with sample prefaces
 // (tests/test_ao3meta.cpp). Opening the epub is ao3_epub.h's job.
 #pragma once
 

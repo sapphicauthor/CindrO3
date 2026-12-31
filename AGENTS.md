@@ -118,12 +118,13 @@ Persistence rule: anything the user can change must survive restart/reinstall, s
   **FreeInk SDK** bundled in `kindle/third_party/freeink-sdk` (`FREEINK_SDK` env overrides); **FBInk** source
   in `kindle/third_party/FBInk` (git-cloned, not committed — see `kindle/README.md`).
   `kindle/third_party/stb/stb_truetype.h` is vendored so the build doesn't depend on the SDK copy.
-- `./build.sh test` — builds host binary + unit tests and runs them: `test_reader`, `test_gesture`,
+- `./build.sh test` — builds host binary + unit tests and runs them (set `AVESO3_FONTS` to AvesO3's
+  `lib/EpdFont/builtinFonts/source` or the font checks are skipped): `test_reader`, `test_gesture`,
   `test_bookmarks`, `test_pins`, `test_outline`, `test_touch`, plus host **script** runs (`tests/*_script.txt`, incl.
   `bookmarks_script`, `delete_script`, `power_script`) driving the file
   panel and asserting on logged output / dumped PGMs.
-- `./build.sh host|kindle|package|install`. `install` builds the `.kpkg` and pushes it + test books
-  over USB in one connection (the Kindle drops USB when a connection closes).
+- `./build.sh host|kindle|package|install`. `install` builds the `.kpkg` and pushes it
+  over USB in one connection (no test books since 0.32.3) (the Kindle drops USB when a connection closes).
 - The host simulator is the real automated test surface (the Mac can't do multi-touch or lipc). On
   device you can only push files and pull logs over MTP — **no shell**. Pull `cindro3.log` to debug
   (it logs fonts found, settings restored, touch device, radios, reader opens).
@@ -182,10 +183,20 @@ Persistence rule: anything the user can change must survive restart/reinstall, s
 - **The bundled FreeInk SDK** (`kindle/third_party/freeink-sdk`, since 0.32.0) has one CindrO3
   change: `LayoutParams::skipBlankParagraphs` (default off; in the cache hash only when on). If you
   replace the SDK, carry that change over. Only the UI, font and book libraries are bundled (no
-  FreeType: CindrO3 renders with `TtfFont`).
+  FreeType: CindrO3 renders with `TtfFont`), without their own host tests and UI design tools
+  (removed in 0.32.3); `FreeInkBook/test/fixtures/` stays, because the test books are made from it.
 - **Paragraph style "Indented"** = `PageStyle::bookStyle false`: `Reader` swaps the book's CSS for
   its own small sheet (p/div: no margins, 1.4em text-indent), turns off embedded styles, and sets
   skipBlankParagraphs.
+- **The AO3 Library is a scrolling list** (0.32.3), not pages: `State::ao3Scroll` (pixels), `ao3Tops` (where
+  each card starts) and `ao3View` (the window's height); `scrollAfterSwipe()` in `src/list_scroll.h`
+  decides where a swipe lands (twice the finger's travel, settling on a whole card, never past the
+  card cut off at the bottom; loops at both ends, as AvesO3's `ButtonNavigator`). It scrolls on
+  `GestureClassifier::dragY()`, which also reports drags too slow to be a swipe. Cut-off cards are
+  drawn past the window, then the status line and Menu bar are painted over them; tap targets are
+  clipped with `visiblePart()`. Never shorten a summary to make room (a design choice, 2026-12-31).
+  Other lists still have pages and stop at their ends. Tests: `tests/test_list_scroll.cpp`, and
+  `tests/check_scroll.py` on five screen sizes.
 - **AO3 Library has no header** (0.18.0): content starts at P(10); first card y≈75–375 (title row
   ≈105); the drop-down's choices from y≈126 (Longest First 536); the top card's "Found Family"
   pill (624, 219) by Longest First. Taps in the top band don't open the pane on this screen.
@@ -214,7 +225,7 @@ Persistence rule: anything the user can change must survive restart/reinstall, s
   `kPinIdleMs`). On start, `lockApp` runs after the start-screen routing; `pendingOpen` only runs
   on `Page::Opening`, so a book opens only after unlocking. The pane can't open over it; `back()`
   does nothing while locked. PIN pad taps (simulator 1264x1680, 0.26.1: the pad is 3/8 of the width): digits at
-  x 469/636/795, y 1166/1288/1410, 0 at (636,1532), delete (795,1532), Exit/Cancel (469,1532);
+  x 469/636/795, y 1166/1288/1410, 0 at (636,1532), delete (795,1532), Exit/Back (469,1532);
   the dots are 5 x 5 pixel-art blocks (`pixelDot`, the padlock's pixel size); Settings tabs (three since 0.31.1: no Controls tab; PIN Lock and Set / Change PIN are
   Display's last rows, at y 945 and 1022): Display x 226, Reader x 629, Library x 1031, y 224; first row y 322. Never log or store the PIN.
 - **Pixel art** (0.25.0, a design choice): `src/icons.h` holds every icon as a
@@ -337,22 +348,24 @@ real screen width/height) — the goal is to morph/fill on every Kindle without 
 
 ## Current state & roadmap
 
-0.32.2 (manifest): the AO3 Library and its indexer, Dashboard, End of Book, the reader (EPUB/TXT,
+0.32.3 (manifest): the AO3 Library and its indexer, Dashboard, End of Book, the reader (EPUB/TXT,
 contents, footnotes, Go to %, bookmarks, text settings, orientation, auto turn, status bar), PIN
 Lock, the pull-down pane, private sleep with the pixel-art wake scene, pixel-art icons and buttons,
 Pixelify Sans, and the built-in User Manual. Send to AvesO3 is planned, not built (see README).
 
-**Releases:** 0.32.2 was published on 2026-12-31 (with 0.32.1, which never went out on its own).
-Still open: ask the PW5 tester (2021 Paperwhite 5, firmware 5.16.7: "a flash, then a white screen" on
-0.32.0) for `cindro3.log` from 0.32.2; the `start:` lines and any `screen: refresh ... failed` say
+**Releases:** 0.32.2 (with 0.32.1) and 0.32.3 were published on 2026-12-31; the owner checked 0.32.2
+on their PW6 and it ran well. Still open: a 2021 Paperwhite 5 on firmware 5.16.7 showed "a flash, then
+a white screen" on 0.32.0. That tester may not be reachable, so any PW5's `cindro3.log` from the
+current version will do; the `start:` lines and any `screen: refresh ... failed` say
 where it stops (`docs/DEVICES.md` → "The Paperwhite 5 report"). Never write that a model works
 unless someone has seen it work: only the Paperwhite 2024 is tested, the rest "should work".
 
 **Publishing to GitHub:** GitHub's `main` has its own short history, one commit per release, made in a
 separate clone beside this repo (`../CindrO3-github`) with the account's GitHub noreply address. The
 working repo's history is separate and stays local: never push its branches there. To publish: merge to
-`main` here, `./build.sh kpm`, commit, copy the tree over with `git archive main`, check that both
-`main^{tree}` hashes match, then commit and push from the clone.
+`main` here, `./build.sh kpm`, commit, then in the clone `git rm -rq .` (so deleted files go too), unpack
+`git archive main` from here, `git add -A`, check that `git write-tree` matches `main^{tree}` here, then
+commit and push from the clone.
 
 **The prioritised to-do list lives in `ROADMAP.md` → "What's left"** (device checks, then reader,
 privacy, AO3 features, formats, looks, known issues). Keep it current rather than duplicating it
@@ -370,7 +383,7 @@ then runs `lipc-set-prop com.lab126.scanner doFullScan 1` once, after the Kindle
 back, so the Kindle's own library drops the title. (Not yet seen working on the device.)
 
 **Privacy (0.28.0):** deleting a book with PIN Lock on goes through the PIN pad in `Verify` mode
-with `state.pinDeletePath` set (`handlePinKey` wipes on `Verified`; Cancel, `lockApp` and the
+with `state.pinDeletePath` set (`handlePinKey` wipes on `Verified`; the pad's Back, `lockApp` and the
 Settings PIN rows clear it, so a stale delete can never run). `Settings::offHome` (`off_home_N`)
 lists books taken off Recents; `buildCarousel` skips them (unless pinned) and `touchRecent` takes
 a book back off the list. `Settings::hideHomeBooks` (`home_hide_books`) builds an empty carousel.

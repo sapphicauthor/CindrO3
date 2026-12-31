@@ -94,6 +94,11 @@ PY
   rm -rf "$stage"
 }
 
+# Whether two simulator frames show the same picture (their second line is the kind of refresh).
+same_picture() {
+  cmp -s <(tail -n +3 "$1") <(tail -n +3 "$2")
+}
+
 build_tests() {
   # iCloud (when the project is in a synced folder) sometimes leaves duplicate copies like "Book 2.epub" in
   # out/, which then get indexed as extra books: clear them, and make the generated books fresh.
@@ -108,7 +113,7 @@ build_tests() {
     "${BOOK_SOURCES[@]}" "${BOOK_OBJECTS[@]}" -o out/test_reader
   rm -rf out/reader-data
   out/test_reader out/books src/fonts out/hyph-en-us.fibh out
-  # The AO3 reader (the plugin's own fixtures) and the indexer (on freshly made AO3-style epubs).
+  # The AO3 reader (on sample prefaces) and the indexer (on freshly made AO3-style epubs).
   c++ "${COMMON[@]}" tests/test_ao3meta.cpp -o out/test_ao3meta
   out/test_ao3meta
   find out -maxdepth 1 -name 'ao3-*' -exec rm -rf {} +
@@ -143,6 +148,8 @@ build_tests() {
   out/test_bookmarks out/test-bookmarks.cfg
   c++ "${COMMON[@]}" tests/test_pins.cpp -o out/test_pins
   out/test_pins out/test-pins.cfg
+  c++ "${COMMON[@]}" tests/test_list_scroll.cpp -o out/test_list_scroll
+  out/test_list_scroll
   c++ "${COMMON[@]}" tests/test_outline.cpp -o out/test_outline
   out/test_outline
   c++ "${COMMON[@]}" tests/test_touch.cpp -o out/test_touch
@@ -251,6 +258,35 @@ build_tests() {
     echo "FAILED: the AO3 Library's sort drop-down / tag tap (see out/ao3t.log, out/ao3t-data/ao3/view.cfg)" >&2
     exit 1
   fi
+  # The library scrolls as one list, on five Kindles' screens (side by side): quick swipes and a slow
+  # drag go through 12 fics to the end and round to the top, and every screen is full down to the Menu
+  # line (tests/check_scroll.py).
+  find out -maxdepth 1 -name 'll*' -exec rm -rf {} +
+  mkdir -p out/ll-books
+  local n size w h up
+  for n in 01 02 03 04 05 06 07 08 09 10 11 12; do cp "out/ao3-books/Lantern Tide.epub" "out/ll-books/Fic $n.epub"; done
+  CINDRO3_BOOKS=out/ll-books out/cindro3-host --host out/ll out/ao3s-index.txt > /dev/null 2> out/ll.log
+  local screens=(1272x1696@300 1236x1648@300 1072x1448@300 600x800@167 1860x2480@300)
+  for size in "${screens[@]}"; do
+    w=${size%%x*} h=${${size#*x}%@*}
+    cp -R out/ll-data "out/ll$w-data"
+    printf 'screen=ao3\n' > "out/ll$w-settings.cfg"
+    up="down $((w / 2)) $((h * 7 / 10))\nmove $((w / 2)) $((h * 4 / 10))\n"
+    { printf "down $((w / 2)) $((h * 4 / 10))\nmove $((w / 2)) $((h * 6 / 10))\nup\n${up}up\n${up}wait 900\nup\n"
+      for n in 1 2 3 4 5 6; do printf "${up}up\n"; done
+      printf 'up\n'; } > "out/ll$w-script.txt"
+    CINDRO3_BOOKS=out/ll-books CINDRO3_SCREEN=$size out/cindro3-host --host "out/ll$w" "out/ll$w-script.txt" \
+      > /dev/null 2> "out/ll$w.log" &
+  done
+  wait
+  for size in "${screens[@]}"; do
+    w=${size%%x*}
+    if ! python3 -I tests/check_scroll.py ${size#*@} "out/ll$w"-0*.pgm > "out/ll$w.txt" 2>&1; then
+      echo "FAILED: the AO3 Library's scrolling at $size: $(cat "out/ll$w.txt") (see out/ll$w-0*.pgm)" >&2
+      exit 1
+    fi
+  done
+  echo "ao3: the library scrolls and loops with no gap above the Menu, on 5 screens from 600 x 800 to 1860 x 2480"
   # Opened a fic by mistake: on its first page, a swipe in from the left edge goes back to the AO3
   # Library it was opened from.
   find out -maxdepth 1 -name 'eb-*' -exec rm -rf {} +
@@ -658,7 +694,7 @@ build_tests() {
     exit 1
   fi
   # Deleting with PIN Lock on: start locked and unlock (PIN 2468), then delete a book from Browse All
-  # Files: after Yes the PIN pad asks; Cancel keeps the book; the second time the PIN deletes it.
+  # Files: after Yes the PIN pad asks; Back keeps the book; the second time the PIN deletes it.
   find out -maxdepth 1 -name 'dp-*' -exec rm -rf {} +
   mkdir -p out/dp-books
   cp out/books/Salt_and_Starlight.epub out/dp-books/
@@ -667,7 +703,7 @@ build_tests() {
   if grep -q "pin: unlocked" out/dp.log && [ "$(grep -c 'pin: asking for the PIN before deleting' out/dp.log)" = 2 ] &&
     grep -q "pin: delete cancelled, the book is kept" out/dp.log && grep -q "pin: right PIN, deleting the book" out/dp.log &&
     grep -q "book: deleted" out/dp.log && [ -z "$(ls -A out/dp-books)" ]; then
-    echo "delete: with PIN Lock on, deleting a book takes the PIN (Cancel keeps it)"
+    echo "delete: with PIN Lock on, deleting a book takes the PIN (Back keeps it)"
   else
     echo "FAILED: deleting with PIN Lock (see out/dp.log)" >&2
     exit 1
@@ -776,9 +812,9 @@ build_tests() {
     echo "FAILED: the wake slider's border (see out/bd.txt, out/bd-*-003.pgm)" >&2
     exit 1
   fi
-  # Fonts: pick Open Dyslexic (stand-ins for the Kindle's fonts come from the AvesO3 Picco repo), then
-  # start again and check it comes back.
-  local aveso3_fonts="${AVESO3_FONTS:-$HOME/Documents/AvesO3 Picco/source/AvesO3/lib/EpdFont/builtinFonts/source}"
+  # Fonts: pick Open Dyslexic, then start again and check it comes back. AvesO3's font sources stand in
+  # for the Kindle's fonts: point AVESO3_FONTS at lib/EpdFont/builtinFonts/source in a copy of AvesO3.
+  local aveso3_fonts="${AVESO3_FONTS:-}"
   if [ -d "$aveso3_fonts" ]; then
     find out -name 'fonts-*' -delete
     CINDRO3_FONT_DIRS="$aveso3_fonts" out/cindro3-host --host out/fonts tests/fonts_script.txt > /dev/null 2> out/fonts.log
@@ -800,7 +836,7 @@ build_tests() {
       exit 1
     fi
   else
-    echo "fonts: skipped (no test fonts at $aveso3_fonts)"
+    echo "fonts: skipped (set AVESO3_FONTS to AvesO3's lib/EpdFont/builtinFonts/source to run it)"
   fi
 }
 
@@ -897,7 +933,6 @@ build_install() {
 putdir out/package/cindro3 /kmc/kpm/packages/cindro3
 put out/package/cindro3/CindrO3.sh /kmc/kpm/packages/cindro3/scriptlets/CindrO3.sh
 put out/package/cindro3/CindrO3.sh /documents/CindrO3.sh
-putdir out/books "/documents/CindrO3 Test Books"
 ls /kmc/kpm/packages/cindro3
 ls /kmc/kpm/packages/cindro3/bin
 SESSION

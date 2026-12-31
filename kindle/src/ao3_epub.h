@@ -1,7 +1,7 @@
 // Opens an epub with the book engine's own zip reader (FreeInkBook's ZipCatalog) and reads its AO3
-// details with ao3_meta.h — the native-app version of the plugin's cindro3_ao3meta.readEpub().
+// details with ao3_meta.h.
 //
-// Like the plugin it reads META-INF/container.xml, the OPF package file and up to 3 pages of the
+// It reads META-INF/container.xml, the OPF package file and up to 3 pages of the
 // spine (some epubs put a cover page before the AO3 preface), each page capped at 64 KB.
 //
 // A book is only called unreadable when the book engine itself (the reader's own way of opening a

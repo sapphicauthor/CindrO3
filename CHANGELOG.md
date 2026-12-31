@@ -6,6 +6,28 @@ versions), which is no longer part of the project; they're kept as history.
 
 ## 2026-12-31
 
+### Native app 0.32.3: a library that scrolls, Back on the PIN pad, and a clean-up
+
+- **The AO3 Library scrolls:** it's one long list now, not pages. Fics fill the screen right down to the
+  Menu bar (the last one may be cut off), where whole pages often left most of a fic's height empty.
+  The list moves twice as far as your finger, quick or slow, and settles with a whole fic at the top;
+  it never skips one. The line at the top says which fics are showing ("1 to 5").
+- **It loops:** swiping on from the end goes back to the start, and swiping back from the start goes to
+  the end, as AvesO3's lists do.
+- **The Menu bar** at the bottom of the AO3 Library is slimmer and lower, to leave room for fics.
+- **Tests:** where a swipe lands (`tests/test_list_scroll.cpp`, on 2,000 made-up libraries), slow drags,
+  and the library scrolled through on five Kindles' screens, 600 x 800 to 1860 x 2480.
+- **PIN pad:** when you set a PIN, or type it to delete a book, the corner key says **Back**. It said
+  "Cancel", which didn't fit and was cut off. It does the same thing. On the lock screen it's still
+  **Exit**.
+- **No more test books on your Kindle:** `./build.sh install` copied nine sample books into
+  `documents/CindrO3 Test Books`. It doesn't any more. A folder from an earlier install can be deleted.
+- **Tidied:** the bundled FreeInk SDK lost its own tests, sample documents and design tools, which
+  nothing here used. The font checks no longer look in one particular folder (set `AVESO3_FONTS`).
+  Comments about the old KOReader plugin are gone.
+- **Docs:** the README has an **Update** section. `;kpm install cindro3` updates only CindrO3;
+  `;kpm upgrade` updates everything installed with KPM.
+
 ### 0.32.2 published, and which Kindles it's for
 
 - **0.32.1 and 0.32.2 are out together** on GitHub and in the KPM repository (`;kpm update`, then

@@ -1,7 +1,7 @@
 // Responsive sizing: every size is given in design pixels (AvesO3's reference screen: 480x800 at
 // 235 dpi) and scaled by the screen's real dpi, so it keeps the same physical size on any Kindle —
 // a 167 dpi Kindle (2019) or a 300 dpi Paperwhite, Oasis or Scribe. Widths and heights come from the
-// actual screen, so bigger screens simply get more room (the same idea as P() in the plugin).
+// actual screen, so bigger screens simply get more room.
 #pragma once
 
 #include <cmath>

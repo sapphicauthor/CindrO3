@@ -44,6 +44,7 @@ extern "C" {
 #include "gesture.h"
 #include "icons.h"
 #include "library_files.h"
+#include "list_scroll.h"
 #include "outline.h"
 #include "pane.h"
 #include "panel.h"
@@ -295,8 +296,11 @@ struct State {
   int pickedAo3 = -1;
   long long ao3LastFrameMs = 0;
   size_t ao3SavedAt = 0;  // books done when the index was last saved (it's saved as it goes)
-  int ao3LibraryPage = 0;  // the AO3 Library's page, kept while you visit its other screens
-  std::vector<int> ao3PageStarts;                    // the first card of each page
+  // The AO3 Library is one scrolling list (list_scroll.h): how far it's scrolled (kept while you visit
+  // its other screens), and, from when it was last drawn, where each card starts and its window's height.
+  int ao3Scroll = 0;
+  std::vector<int> ao3Tops;
+  int ao3View = 0;
   std::map<std::string, int16_t> ao3CardHeights;     // each card's height, by book (for this font and width)
   std::string ao3CardKey;
   bool ao3SortOpen = false;  // the library's Sort drop-down is open
@@ -311,7 +315,7 @@ struct State {
   std::vector<std::string> pictureFolders;  // the Kindle's sleep folders (/mnt/us/sleep, /mnt/us/.sleep)
   std::string homeBgKey;
   std::function<void(int)> rotateTouch;  // (the Kindle only) turns its touches with the orientation
-  // Where to go back to after tapping a fandom or tag: the filters and page before each tap.
+  // Where to go back to after tapping a fandom or tag: the filters and scroll before each tap.
   std::vector<std::pair<cindro3::Ao3Filter, int>> ao3History;
   cindro3::Ao3Filter ao3Filter, ao3Pending;  // Sort & Filter: applied, and being edited
   enum class PickKind { Fandom, Relationship, Character } ao3PickKind = PickKind::Fandom;  // what the picker lists
@@ -979,7 +983,7 @@ const cindro3::Cover& generatedCoverFor(State& state, const std::string& book, i
   return state.covers[key] = std::move(c);
 }
 
-// --- The Raincloud home background (AvesO3's RaincloudTheme / the plugin's cindro3_raincloud) ---
+// --- The Raincloud home background (AvesO3's RaincloudTheme) ---
 // The carousel's middle book's cover (its generated art if it has none), cropped to fill the screen
 // and dithered; the home screen is drawn on white first, then the picture laid back in around it
 // with a white border of at least 4 px round every bit of interface and text (outline.h).
@@ -1631,8 +1635,16 @@ int16_t ao3CardHeight(State& state, const cindro3::Ao3Entry& e, int16_t width) {
   return state.ao3CardHeights[e.fic.path] = static_cast<int16_t>(h);
 }
 
-// `screen` (when given) gets a tap target per pill: value row * 8 + pill (0 the fandom, 1-4 tags).
-void drawAo3Card(State& state, ui::Rect card, const cindro3::Ao3Entry& e, App::ScreenType* screen = nullptr, int row = 0) {
+// The part of `r` that shows between `top` and `bottom` (height 0: none of it).
+ui::Rect visiblePart(ui::Rect r, int top, int bottom) {
+  const int y0 = std::max<int>(r.y, top), y1 = std::min<int>(r.y + r.height, bottom);
+  return ui::Rect{r.x, static_cast<int16_t>(y0), r.width, static_cast<int16_t>(std::max(0, y1 - y0))};
+}
+
+// `screen` (when given) gets a tap target per pill: value row * 8 + pill (0 the fandom, 1-4 tags), as far
+// as the pill shows in `window` (a scrolled card can be cut off).
+void drawAo3Card(State& state, ui::Rect card, const cindro3::Ao3Entry& e, App::ScreenType* screen = nullptr, int row = 0,
+                 ui::Rect window = {}) {
   ui::DisplayTarget& t = *state.target;
   const cindro3::TextLines& l = cindro3::textLines();
   const cindro3::Ao3Fic& b = e.fic;
@@ -1679,8 +1691,10 @@ void drawAo3Card(State& state, ui::Rect card, const cindro3::Ao3Entry& e, App::S
     t.text(ui::Rect{static_cast<int16_t>(px + pad), static_cast<int16_t>(y + (ph - l.small) / 2),
                     static_cast<int16_t>(w - 2 * pad), l.small},
            text.c_str(), st);
-    if (screen)
-      screen->frame().hit(ui::Rect{px, y, static_cast<int16_t>(w), ph}, ActionAo3Pill, static_cast<int16_t>(row * 8 + pillNo));
+    if (screen) {
+      const ui::Rect shown = visiblePart(ui::Rect{px, y, static_cast<int16_t>(w), ph}, window.y, window.y + window.height);
+      if (shown.height > 0) screen->frame().hit(shown, ActionAo3Pill, static_cast<int16_t>(row * 8 + pillNo));
+    }
     px = static_cast<int16_t>(px + w + gap);
     return true;
   };
@@ -1755,11 +1769,50 @@ void ao3LibraryScreen(App::ScreenType& screen, void* user) {
   const bool covered = sortMenu || pane;
   // No header bar (a design choice, 2026-11-25): the whole screen is for fics, under one status line.
   const int16_t side = P(20);
-  screen.setContentMargin(ui::Insets{P(10), side, side, side});
+  // The bottom margin is as small as it can be: some Kindles hide the panel's last rows (16 px on the
+  // Paperwhite 2024), and the Menu handle has to stay clear of them.
+  screen.setContentMargin(ui::Insets{P(10), side, P(14), side});
+  const int16_t W = static_cast<int16_t>(state.panel->width()), H = static_cast<int16_t>(state.panel->height());
 
-  // The handle at the bottom: "▲ Menu" (tap it, or swipe up from the bottom edge).
+  // Top: one small status line. Bottom: the Menu handle, slim to leave room for fics. All between them
+  // is the list's window.
   const int16_t small = static_cast<int16_t>(t.lineHeight(ui::FONT_SLOT_SMALL));
-  const ui::Rect handle = takeBottom(screen, static_cast<int16_t>(small + P(18)));
+  const ui::Rect handle = takeBottom(screen, static_cast<int16_t>(small + P(8)));
+  const ui::Rect noteRow = screen.takeTop(static_cast<int16_t>(small + P(10)));
+  const ui::Rect area = screen.body();
+  const int total = static_cast<int>(state.ao3Rows.size());
+
+  // The list: one long strip of cards, each as tall as it needs, filling the window to its last pixel
+  // (the card at the bottom may be cut off; a swipe brings it up).
+  std::vector<int>& tops = state.ao3Tops;
+  tops.assign(1, 0);
+  for (const size_t r : state.ao3Rows) tops.push_back(tops.back() + ao3CardHeight(state, state.ao3.entries[r], area.width));
+  state.ao3View = area.height;
+  state.ao3Scroll = cindro3::scrollClamp(tops, state.ao3View, state.ao3Scroll);
+  int firstShown = 0, lastShown = 0;  // the first and last fic whose title shows, from 1
+  for (int i = static_cast<int>(cindro3::rowAt(tops, state.ao3Scroll)); i < total; ++i) {
+    const int top = tops[static_cast<size_t>(i)] - state.ao3Scroll;
+    if (top >= area.height) break;
+    if (top >= 0 && top + P(kCardTop) + ao3CardTitleLine() <= area.height) {
+      if (!firstShown) firstShown = i + 1;
+      lastShown = i + 1;
+    }
+    const cindro3::Ao3Entry& e = state.ao3.entries[state.ao3Rows[static_cast<size_t>(i)]];
+    const ui::Rect card{area.x, static_cast<int16_t>(area.y + top), area.width, ao3CardHeight(state, e, area.width)};
+    // Tap to read; long-press for the fic's menu (favorite, status, reindex, delete). Its pills are
+    // their own targets on top (a tap filters by that fandom or tag).
+    if (!covered)
+      screen.frame().hit(visiblePart(card, area.y, area.y + area.height), ActionAo3Pick, static_cast<int16_t>(i),
+                         ui::InputDefault | ui::InputLongPress);
+    drawAo3Card(state, card, e, covered ? nullptr : &screen, i, area);
+  }
+  // What the cut-off cards drew past the window goes, before the status line and the handle.
+  t.fill(ui::Rect{0, 0, W, area.y}, ui::Paint::solid(ui::Color::White));
+  t.fill(ui::Rect{0, static_cast<int16_t>(area.y + area.height), W, static_cast<int16_t>(H - area.y - area.height)},
+         ui::Paint::solid(ui::Color::White));
+
+  // The handle: "▲ Menu" (tap it, or swipe up from the bottom edge). A tap anywhere from its line to
+  // the screen's edge counts.
   {
     const int16_t rule = cindro3::screenScale().line(1);
     t.fill(ui::Rect{handle.x, handle.y, handle.width, rule}, ui::Paint::solid(ui::Color::Black));
@@ -1771,26 +1824,10 @@ void ao3LibraryScreen(App::ScreenType& screen, void* user) {
     t.text(ui::Rect{static_cast<int16_t>(x0 + tw + P(10)), static_cast<int16_t>(handle.y + (handle.height - small) / 2),
                     static_cast<int16_t>(mw + 2), small},
            "Menu", textStyle(ui::FONT_SLOT_SMALL));
-    if (!covered) screen.frame().hit(handle, ActionAo3Pane);
+    if (!covered) screen.frame().hit(ui::Rect{0, handle.y, W, static_cast<int16_t>(H - handle.y)}, ActionAo3Pane);
   }
 
-  // One small status line: the count, page, sort, and whether a filter is on.
-  const ui::Rect noteRow = screen.takeTop(static_cast<int16_t>(small + P(10)));
-  const int total = static_cast<int>(state.ao3Rows.size());
-  const ui::Rect area = screen.body();
-  // Pages: as many cards as fit, each as tall as it needs.
-  std::vector<int>& starts = state.ao3PageStarts;
-  starts.assign(1, 0);
-  for (int i = 0, used = 0; i < total; ++i) {
-    const int h = ao3CardHeight(state, state.ao3.entries[state.ao3Rows[static_cast<size_t>(i)]], area.width);
-    if (used > 0 && used + h > area.height) {
-      starts.push_back(i);
-      used = 0;
-    }
-    used += h;
-  }
-  state.listPages = static_cast<int>(starts.size());
-  state.listPage = std::max(0, std::min(state.listPage, state.listPages - 1));
+  // The status line: the count, which fics are showing, the sort, and whether a filter is on.
   const size_t all = ao3Listed(state);
   const char* choice = cindro3::ao3SortChoiceLabel(f);
   const std::string sortName = *choice ? choice : cindro3::ao3SortLabel(f.sort);
@@ -1799,23 +1836,13 @@ void ao3LibraryScreen(App::ScreenType& screen, void* user) {
   else if (total == 0) note = "None match the filter.";
   else if (f.filtering()) note = std::to_string(total) + " of " + std::to_string(all) + " Books";
   else note = std::to_string(all) + (all == 1 ? " Book" : " Books");
-  if (total > 0 && state.listPages > 1)
-    note += "  \xC2\xB7  Page " + std::to_string(state.listPage + 1) + " of " + std::to_string(state.listPages);
+  if (firstShown && cindro3::scrollEnd(tops, state.ao3View) > 0)
+    note += "  \xC2\xB7  " + std::to_string(firstShown) +
+            (lastShown > firstShown ? " to " + std::to_string(lastShown) : std::string());
   if (all > 0) note += "  \xC2\xB7  " + sortName + (f.filtering() ? "  \xC2\xB7  Filtered" : "");
   if (!f.fandom.empty()) note = f.fandom + "  \xC2\xB7  " + note;  // (the header used to name it)
   textIn(t, noteRow, note, ui::FONT_SLOT_SMALL);
 
-  const int end = state.listPage + 1 < state.listPages ? starts[static_cast<size_t>(state.listPage + 1)] : total;
-  for (int i = starts[static_cast<size_t>(state.listPage)]; i < end; ++i) {
-    const cindro3::Ao3Entry& e = state.ao3.entries[state.ao3Rows[static_cast<size_t>(i)]];
-    const ui::Rect card = screen.takeTop(ao3CardHeight(state, e, area.width));
-    // Tap to read; long-press for the fic's menu (favorite, status, reindex, delete). Its pills are
-    // their own targets on top (a tap filters by that fandom or tag).
-    if (!covered) screen.frame().hit(card, ActionAo3Pick, static_cast<int16_t>(i), ui::InputDefault | ui::InputLongPress);
-    drawAo3Card(state, card, e, covered ? nullptr : &screen, i);
-  }
-
-  const int16_t W = static_cast<int16_t>(state.panel->width()), H = static_cast<int16_t>(state.panel->height());
   const int16_t line = cindro3::screenScale().line(2), m = P(20), gap = P(12), rowH = screen.theme().rowHeight;
 
   // The menu pane, up from the bottom: Sort and Sort & Filter, Index New Books and Browse All
@@ -3713,7 +3740,6 @@ void go(State& state, Page page) {
     buildAllBookmarks(state);
     state.listPage = 0;
   }
-  if (state.page == Page::Ao3Library && page != Page::Ao3Library) state.ao3LibraryPage = state.listPage;
   if (page == Page::Dashboard) {
     if (state.page != Page::Dashboard && state.page != Page::Ao3Book && state.page != Page::Ao3BookStatus &&
         state.page != Page::Opening && state.page != Page::Reader)
@@ -3722,8 +3748,7 @@ void go(State& state, Page page) {
   }
   if (page == Page::Ao3Library) {
     ensureAo3(state);
-    ao3Rebuild(state);
-    state.listPage = state.ao3LibraryPage;  // back where you were (the screen keeps it in range)
+    ao3Rebuild(state);  // (it opens where you were: the screen keeps ao3Scroll in range)
   }
   state.page = page;
   applyOrientation(state);  // the reader in your reading orientation; everything else upright
@@ -3797,8 +3822,8 @@ void pinScreen(App::ScreenType& screen, void* user) {
   for (int i = 0; i < 12; ++i) {
     const ui::Rect key{static_cast<int16_t>(padX + (i % 3) * (keyW + gap)), static_cast<int16_t>(padY + (i / 3) * (keyH + gap)),
                        static_cast<int16_t>(keyW), static_cast<int16_t>(keyH)};
-    if (i == 9) {  // bottom left: leave (unlocking: Exit closes the app; setting a PIN: Cancel)
-      textIn(t, key, state.pin.mode == cindro3::PinEntry::Mode::Unlock ? "Exit" : "Cancel", ui::FONT_SLOT_BODY,
+    if (i == 9) {  // bottom left: leave (unlocking: Exit closes the app; otherwise: Back)
+      textIn(t, key, state.pin.mode == cindro3::PinEntry::Mode::Unlock ? "Exit" : "Back", ui::FONT_SLOT_BODY,
              ui::TextAlign::Center);
       screen.frame().hit(key, ActionPinKey, kPinLeave);
     } else if (i == 11) {
@@ -4032,10 +4057,9 @@ void back(State& state) {
       }
       if (!state.ao3History.empty()) {  // back to the list before the last fandom / tag tap
         state.ao3Filter = state.ao3History.back().first;
-        state.ao3LibraryPage = state.ao3History.back().second;
+        state.ao3Scroll = state.ao3History.back().second;
         state.ao3History.pop_back();
         state.ao3Filter.save(state.ao3.viewPath());
-        state.listPage = state.ao3LibraryPage;
         std::fprintf(stderr, "ao3: back to the previous list: %zu books\n", cindro3::ao3View(state.ao3, state.ao3Filter).size());
         ao3Rebuild(state);
         state.app->invalidate(ui::RefreshHint::Full);
@@ -5272,7 +5296,7 @@ int main(int argc, char** argv) {
            st.ao3Pending.text = cindro3::sanitizeTextQuery(st.ao3Pending.text);
            st.ao3Filter = st.ao3Pending;
            st.ao3Filter.save(st.ao3.viewPath());
-           st.ao3LibraryPage = 0;
+           st.ao3Scroll = 0;
            go(st, Page::Ao3Library);
            std::fprintf(stderr, "ao3: sort & filter applied: %zu of %zu books\n", st.ao3Rows.size(), ao3Listed(st));
          },
@@ -5464,7 +5488,7 @@ int main(int argc, char** argv) {
              st.ao3Filter.ascending = choices[static_cast<size_t>(e.value)].ascending;
              st.ao3Filter.save(st.ao3.viewPath());
              ao3Rebuild(st);
-             st.listPage = 0;
+             st.ao3Scroll = 0;
              std::fprintf(stderr, "ao3: sorted by %s\n", choices[static_cast<size_t>(e.value)].label);
            }
            st.app->invalidate(ui::RefreshHint::Full);
@@ -5484,11 +5508,11 @@ int main(int argc, char** argv) {
              next.tag = b.tags[static_cast<size_t>(pill - 1)];
            }
            if (next == st.ao3Filter) return;  // already showing just that: nothing to go back to
-           st.ao3History.push_back({st.ao3Filter, st.listPage});  // so Back can return here
+           st.ao3History.push_back({st.ao3Filter, st.ao3Scroll});  // so Back can return here
            st.ao3Filter = next;
            st.ao3Filter.save(st.ao3.viewPath());
            ao3Rebuild(st);
-           st.listPage = 0;
+           st.ao3Scroll = 0;
            std::fprintf(stderr, "ao3: filtered by a %s: %zu books\n", pill == 0 ? "fandom" : "tag", st.ao3Rows.size());
            st.app->invalidate(ui::RefreshHint::Full);
          },
@@ -6000,6 +6024,8 @@ int main(int argc, char** argv) {
         app.invalidate(ui::RefreshHint::Full);
       }
     }
+    // (Taken before the pane below opens or closes, so the swipe that does that doesn't scroll too.)
+    const bool ao3Bare = state.page == Page::Ao3Library && !state.ao3SortOpen && !state.ao3PaneOpen;
     if (state.page == Page::Ao3Library && !state.ao3SortOpen) {
       // The menu pane: a swipe up from the bottom edge opens it, a swipe down closes it.
       const int16_t edge = static_cast<int16_t>(cindro3::textLines().small + P(60));
@@ -6014,12 +6040,22 @@ int main(int argc, char** argv) {
           app.invalidate(ui::RefreshHint::Full);
           cleanTwice(state);
         }
-        snap.prev = snap.next = false;  // no paging under the pane
+        snap.prev = snap.next = false;  // no scrolling under the pane
+      }
+      // The list scrolls with a finger moving up or down, quick or slow (not from the top and bottom
+      // edges, whose swipes open the panes).
+      if (ao3Bare && !state.ao3PaneOpen && gestures.dragY() != 0 && gestures.dragStartY() >= state.openBand &&
+          gestures.dragStartY() < screenH - edge) {
+        const int to = cindro3::scrollAfterSwipe(state.ao3Tops, state.ao3View, state.ao3Scroll, -gestures.dragY());
+        if (to != state.ao3Scroll) {
+          state.ao3Scroll = to;
+          app.invalidate(ui::RefreshHint::Fast);
+        }
       }
     }
     if ((state.page == Page::Library || state.page == Page::Fonts ||
          state.page == Page::Bookmarks || state.page == Page::AllBookmarks ||
-         state.page == Page::Ao3Library || state.page == Page::Ao3Pick || state.page == Page::Dashboard ||
+         state.page == Page::Ao3Pick || state.page == Page::Dashboard ||
          state.page == Page::Pictures || state.page == Page::FolderPicker) &&
         (snap.next || snap.prev)) {
       // Swipe up for the next page of the list, down for the one before.

@@ -8,7 +8,7 @@ What's planned, in priority order, and which Kindles CindrO3 is built for. What'
 Everything AvesO3 and CrossPoint have that CindrO3 doesn't yet, in priority order (**function
 first, then privacy, then looks**), following AvesO3 (then CrossPoint) for how each thing works, and
 never overriding what the Kindle itself already does. Done items are listed in
-[`CHANGELOG.md`](CHANGELOG.md). (Updated 2026-12-31, for 0.32.2.)
+[`CHANGELOG.md`](CHANGELOG.md). (Updated 2026-12-31, for 0.32.3.)
 
 ### Priority 1: reading and the AO3 Library, every day
 
@@ -23,7 +23,8 @@ Only the Paperwhite 2024 has been tried on a real device (the only one the creat
 about the rest, and why each item matters, is in [`docs/DEVICES.md`](docs/DEVICES.md).
 
 - **Paperwhite 5 (2021) report:** a flash, then a white screen, on firmware 5.16.7. The log
-  since 0.32.1 should show where it stops: ask for `cindro3.log` from a try with 0.32.2.
+  since 0.32.1 should show where it stops, so what's needed is `cindro3.log` from any Paperwhite 5 with
+  the current version (the first reporter may not be reachable).
 - **Kindles with Special Offers (lock-screen ads):** the Kindle draws its ad screen at sleep, which
   needs the window manager CindrO3 pauses. KOReader resumes it during sleep there; check whether
   waking works on such a Kindle, and do the same if not.

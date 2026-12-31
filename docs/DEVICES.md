@@ -1,7 +1,7 @@
 # Kindle hardware reference (touch Paperwhites and base Kindles)
 
 What every touch Paperwhite and touch base Kindle is, what CindrO3 needs from it, and what stops
-CindrO3 running on it. Compiled 2026-12-20 (status as of 0.32.2) without test units: **the creator only
+CindrO3 running on it. Compiled 2026-12-20 (status as of 0.32.3) without test units: **the creator only
 has a Paperwhite 2024, so that is the only model CindrO3 has been tested on.** "Should run" below means
 research, build checks and the simulator say so, not that anyone has seen it. Sources are tagged:
 
@@ -83,8 +83,9 @@ What tells the cases apart:
 - **`kmc/kpm/packages/cindro3/cindro3.log`:** it shows how far start-up got (fonts, settings and
   the touch device are logged today).
 
-Issue 4 below (a log line per start-up step, plus FBInk's view of the device) exists to answer
-this kind of report from the log alone.
+Issue 4 below (a log line per start-up step, plus FBInk's view of the device, since 0.32.1) exists to
+answer this kind of report from the log alone. The first reporter may not be reachable, so a log from
+any PW5 on the current version would do.
 
 ## How KOReader handles these models (reference review, 2026-12-20)
 
