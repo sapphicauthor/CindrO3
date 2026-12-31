@@ -20,6 +20,18 @@
           "supported_platforms": [
             "kindlehf"
           ]
+        },
+        {
+          "url": "packages/cindro3/artifacts/cindro3_0.32.2_kindlehf.kpkg",
+          "version": [
+            0,
+            32,
+            2
+          ],
+          "dependencies": [],
+          "supported_platforms": [
+            "kindlehf"
+          ]
         }
       ]
     }

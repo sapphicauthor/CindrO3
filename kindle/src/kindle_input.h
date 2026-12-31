@@ -2,6 +2,7 @@
 #pragma once
 
 #include "gesture.h"
+#include "touch_decoder.h"
 
 #include <string>
 
@@ -24,9 +25,10 @@ class KindleInput {
  public:
   ~KindleInput();
 
-  // Finds the touchscreen (/dev/input/event*, name "fts_ts" on the Paperwhite 6), maps its
-  // coordinates to the screen size and takes it over (EVIOCGRAB), so taps don't also
-  // reach the Kindle's own home screen underneath.
+  // Finds the touchscreen (/dev/input/event*, name "fts_ts" on the Paperwhite 6; a multi-touch
+  // device is preferred over a single-point one, such as a pen), maps its coordinates to the screen
+  // size and takes it over (EVIOCGRAB), so taps don't also reach the Kindle's own home screen
+  // underneath. Every input device it sees is logged.
   bool openTouch(int screenWidth, int screenHeight, bool swapAxes, bool mirrorX, bool mirrorY,
                  std::string* error);
 
@@ -47,6 +49,8 @@ class KindleInput {
 
  private:
   void readTouch(GestureClassifier& gestures);
+  void handleFrame(const TouchFrame& frame, GestureClassifier& gestures);
+  TouchState queryTouchState() const;  // after an overflow (SYN_DROPPED), from the kernel
   void mapPoint(int rawX, int rawY, int& x, int& y) const;  // raw panel coords -> screen pixels
 
   int touchFd_ = -1;
@@ -57,13 +61,10 @@ class KindleInput {
   int screenW_ = 0, screenH_ = 0;
   bool swap_ = false, mirrorX_ = false, mirrorY_ = false;
   int rotation_ = 0;
-  bool mt_ = false;           // the panel reports multi-touch (slots), not just one point
-  int curSlot_ = 0;           // the slot that current ABS_MT_* events belong to
-  struct MtSlot {
-    int rawX = 0, rawY = 0;
-    bool active = false;      // a finger is in this slot (ABS_MT_TRACKING_ID >= 0)
-  };
-  MtSlot slot_[2];            // up to two fingers (slot 0 and slot 1)
+  TouchDecoder decoder_{true, true};  // raw events -> fingers (touch_decoder.h), set up by openTouch
+  bool mt_ = true;                    // the panel reports multi-touch positions
+  int slots_ = 0;                     // its number of slots (0: none, or not multi-touch)
+  bool hasBtnTouch_ = false;          // the panel has the BTN_TOUCH key ("a finger is down")
   bool wasContact_ = false;
 };
 

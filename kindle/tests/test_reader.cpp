@@ -10,6 +10,7 @@
 #include <string>
 
 #include "../src/reader.h"
+#include "../src/covers.h"
 
 namespace {
 
@@ -136,6 +137,23 @@ int main(int argc, char** argv) {
   cindro3::BookFonts fonts;
   CHECK(fonts.load(ubuntu, fontDir + "/NotoSans-Regular.ttf"));
   for (const char* book : {"minimal.epub", "omnibus.epub", "notes.txt"}) testBook(books + "/" + book, fonts, hyphenation, out);
+
+  {  // Covers and pictures: pure white stays white and pure black stays black (no dither dots).
+    cindro3::Cover c;
+    c.width = 8;
+    c.height = 4;
+    c.gray.assign(32, 255);
+    uint8_t buffer[4] = {0, 0, 0, 0};  // 8 x 4, one byte a row
+    cindro3::drawGray(buffer, 8, 4, 1, c, 0, 0);
+    CHECK(buffer[0] == 0xFF && buffer[1] == 0xFF && buffer[2] == 0xFF && buffer[3] == 0xFF);
+    c.gray.assign(32, 0);
+    cindro3::drawGray(buffer, 8, 4, 1, c, 0, 0);
+    CHECK(buffer[0] == 0 && buffer[1] == 0 && buffer[2] == 0 && buffer[3] == 0);
+  }
+  // A book's type ignores the case of its extension (the File Browser lists Story.Txt too).
+  CHECK(cindro3::fileExtension("/b/Story.Txt") == "txt");
+  CHECK(cindro3::fileExtension("/b/Fic.EPUB") == "epub");
+  CHECK(cindro3::fileExtension("/b.d/noext").empty());
   std::printf(failures ? "reader: %d checks FAILED\n" : "reader: all tests passed\n", failures);
   return failures ? 1 : 0;
 }

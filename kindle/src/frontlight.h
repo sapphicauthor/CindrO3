@@ -74,11 +74,11 @@ class Frontlight {
   void apply() {
     const int wanted = on_ ? brightness_ : 0;
     if (wanted != sentBrightness_) {
-      writeProp("flIntensity", wanted);
+      if (hasLight_) writeProp("flIntensity", wanted);
       sentBrightness_ = wanted;
     }
     if (warmth_ != sentWarmth_) {
-      writeProp("currentAmberLevel", warmth_);
+      if (hasWarmth_) writeProp("currentAmberLevel", warmth_);
       sentWarmth_ = warmth_;
     }
     ++applied_;
@@ -120,9 +120,17 @@ class Frontlight {
 
   int appliedCount() const { return applied_; }  // for tests
 
+  // What this Kindle's light can do (hardware.h): no warm light means no warmth to send; no light
+  // at all means nothing to send.
+  void setHardware(bool frontlight, bool warmth) {
+    hasLight_ = frontlight;
+    hasWarmth_ = frontlight && warmth;
+  }
+
  private:
   static int clamp(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
   bool sensorKnown_ = false, sensor_ = false, simSensor_ = false;
+  bool hasLight_ = true, hasWarmth_ = true;
   int simKindleLevel_ = -1;
 
   // Reads a powerd property as a whole number, without clamping; false if it can't be read.

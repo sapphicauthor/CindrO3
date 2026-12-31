@@ -62,6 +62,13 @@ class SettingsFile {
     return true;
   }
 
+  void erase(const std::string& key) {
+    items_.erase(std::remove_if(items_.begin(), items_.end(), [&](const std::pair<std::string, std::string>& item) {
+                   return item.first == key;
+                 }),
+                 items_.end());
+  }
+
   std::string get(const std::string& key, const std::string& fallback = "") const {
     for (const auto& item : items_) {
       if (item.first == key) return item.second;
@@ -73,7 +80,13 @@ class SettingsFile {
     return v.empty() ? fallback : std::atoi(v.c_str());
   }
 
-  void set(const std::string& key, const std::string& value) {
+  // A value is one line in the file: a line break in it (a chapter title spread over two lines in
+  // the book's contents, say) becomes a space, or reading the file back would cut it short.
+  void set(const std::string& key, const std::string& rawValue) {
+    std::string value = rawValue;
+    for (char& c : value) {
+      if (c == '\n' || c == '\r') c = ' ';
+    }
     for (auto& item : items_) {
       if (item.first == key) {
         item.second = value;

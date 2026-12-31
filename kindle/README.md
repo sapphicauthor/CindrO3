@@ -1,6 +1,7 @@
 # CindrO3: building the app
 
-CindrO3 is a native app for jailbroken Kindles (firmware 5.16+, "kindlehf"), written in C++ on the
+CindrO3 is a native app for jailbroken Kindles (firmware 5.16.3+, "kindlehf"; tested only on the
+Paperwhite 2024, see [`docs/DEVICES.md`](../docs/DEVICES.md)), written in C++ on the
 FreeInk SDK (the UI, font and book engines AvesO3 uses), with [FBInk](https://github.com/NiLuJe/FBInk)
 drawing to the e-ink screen. This folder has its sources, the KPM package files, the build script
 and the tests. How to use the app is in [`HOWTO.md`](../HOWTO.md); notes for contributors and AI
@@ -11,7 +12,11 @@ agents are in [`AGENTS.md`](../AGENTS.md).
 The build and tests are written for **macOS** (the scripts use `zsh`, and the test books are made
 with macOS's `sips`).
 
-- **Zig** (`brew install zig`): cross-compiles for the Kindle's ARM chip against an old glibc.
+- **Zig** (`brew install zig`, 0.17.1 tested): cross-compiles for the Kindle's ARM chip (Cortex-A9,
+  hard float) against an old glibc.
+- **LLVM** (`brew install llvm`, optional): `./build.sh kindle` uses its `llvm-objdump` to make sure
+  the program holds no instruction a Cortex-A9 Kindle (Paperwhite 4, Kindle 2019) can't run; without
+  it the check is skipped with a note.
 - **libmtp** (`brew install libmtp`): only for `./build.sh install` (copying to a Kindle over USB).
 - **FBInk's source**, which isn't kept in this repo:
 

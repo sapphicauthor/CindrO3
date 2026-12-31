@@ -613,7 +613,9 @@ inline bool parse(const std::string& opf, const std::vector<std::string>& pages,
   }
   if (!chaptersSlash) {
     const std::string status = lower(field("Status"));
-    b.complete = !status.empty() && contains(status, "complete") ? true : !inProgress;
+    // A Status field decides on its own: "Completed" counts, "Incomplete" doesn't (it contains
+    // "complete" too). Without one, a fic is finished unless the text says In-Progress.
+    b.complete = status.empty() ? !inProgress : contains(status, "complete") && !contains(status, "incomplete");
   }
   std::string summary = extractNativeSummary(htmlAll);
   if (summary.empty()) summary = field("Summary");

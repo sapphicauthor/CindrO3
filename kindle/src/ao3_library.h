@@ -324,7 +324,13 @@ class Ao3Library {
   }
 
   // Reads one book again now, changed or not (its menu's "Reindex Book"). True if it's a fic.
+  // A pass may be under way (left part-done when its screen was left): the book is read on its own
+  // and the pass is put back exactly as it was, so it carries on later.
   bool reindex(const std::string& path) {
+    std::vector<std::string> pausedQueue;
+    pausedQueue.swap(queue_);
+    const size_t pausedNext = next_;
+    const Run pausedRun = run;
     queue_ = {path};
     next_ = 0;
     run = Run();
@@ -332,6 +338,9 @@ class Ao3Library {
     force_ = true;
     step();
     force_ = false;
+    queue_.swap(pausedQueue);
+    next_ = pausedNext;
+    run = pausedRun;
     const Ao3Entry* e = find(path);
     return e && e->kind == Ao3Entry::Fic;
   }

@@ -120,8 +120,7 @@ bool Reader::open(const std::string& path, const std::string& dataDir, std::stri
   path_ = path;
   id_ = bookIdFor(path);  // the same id the covers use (covers.h)
   cache_.setFolder(dataDir + "/cache/" + id_);
-  const std::string ext = path.substr(path.rfind('.') + 1);
-  plainText_ = ext == "txt" || ext == "TXT";
+  plainText_ = fileExtension(path) == "txt";
   if (!plainText_) {
     bookArena_.reset();
     scratch_.reset();
@@ -294,31 +293,45 @@ bool Reader::previous() {
     --page_;
     return true;
   }
+  const int from = chapter_;
   for (int c = chapter_ - 1; c >= 0; --c) {
     if (loadChapter(c) && pagesInChapter() > 0) {
       page_ = pagesInChapter() - 1;
       return true;
     }
   }
+  returnTo(from, 0);  // nothing before with pages (a cover page that lays out to nothing): stay put
   return false;
 }
 
 bool Reader::nextChapter() {
-  const int from = chapter_;
+  const int from = chapter_, fromPage = page_;
   for (int c = from + 1; c < chapterCount(); ++c) {
     if (loadChapter(c) && pagesInChapter() > 0) return true;
   }
-  if (from >= 0 && chapter_ != from) loadChapter(from);  // nothing after: stay put
+  returnTo(from, fromPage);  // nothing after: stay put, on the same page
   return false;
 }
 
 bool Reader::previousChapter() {
-  const int from = chapter_;
+  const int from = chapter_, fromPage = page_;
   for (int c = from - 1; c >= 0; --c) {
     if (loadChapter(c) && pagesInChapter() > 0) return true;
   }
-  if (from >= 0 && chapter_ != from) loadChapter(from);
+  returnTo(from, fromPage);
   return false;
+}
+
+// Back to `chapter` and `page` after looking at other chapters: reloaded if another chapter is open
+// now, or if a chapter failed to lay out on the way (that leaves no chapter open at all).
+void Reader::returnTo(int chapter, int page) {
+  if (chapter < 0) return;
+  if (chapter_ != chapter || !pagesOpen_) {
+    pagesOpen_ = false;
+    if (!loadChapter(chapter)) return;
+  }
+  const int pages = pagesInChapter();
+  page_ = page < 0 ? 0 : (pages > 0 && page >= pages ? pages - 1 : page);
 }
 
 bool Reader::atEnd() const { return pagesOpen_ && chapter_ == chapterCount() - 1 && page_ + 1 >= pagesInChapter(); }

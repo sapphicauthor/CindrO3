@@ -24,6 +24,10 @@ struct Cover {
 // The book's id: the name of its cache folder and progress file (from its path and size).
 std::string bookIdFor(const std::string& path);
 
+// A file's extension in lower case ("Story.Txt" -> "txt"; "" if it has none), so every check of a
+// book's type ignores case, as the File Browser and the AO3 Library do.
+std::string fileExtension(const std::string& path);
+
 // Loads (or makes, the first time) the cover of `bookPath`, fitting inside maxWidth x height.
 // Returns false when the book has no usable cover; `out->title`/`author` are still filled if known.
 bool loadCover(const std::string& bookPath, const std::string& dataDir, uint16_t maxWidth, uint16_t height, Cover* out);

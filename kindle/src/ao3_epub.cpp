@@ -84,9 +84,10 @@ Ao3Read Ao3EpubReader::quickRead(const std::string& path, Ao3Fic* fic) {
   if (status != fb::BookStatus::Ok) return Ao3Read::Zip;
   if (catalog.find("META-INF/encryption.xml")) {
     std::string encryption;
-    if (!extract(catalog, source, scratch, "META-INF/encryption.xml", 256 * 1024, &encryption) ||
-        contentEncrypted(encryption))
-      return Ao3Read::Encrypted;
+    // Couldn't read the list (too big, unusual compression): not proof of DRM, so the engine's
+    // own check decides (read() gives every failure but Encrypted a second look).
+    if (!extract(catalog, source, scratch, "META-INF/encryption.xml", 256 * 1024, &encryption)) return Ao3Read::Zip;
+    if (contentEncrypted(encryption)) return Ao3Read::Encrypted;
   }
 
   std::string container;

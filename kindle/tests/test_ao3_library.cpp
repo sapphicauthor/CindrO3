@@ -246,6 +246,25 @@ int main(int argc, char** argv) {
     CHECK(txt && txt->kind == cindro3::Ao3Entry::Other && txt->fic.words == 5 && txt->fic.chapters == 1);
   }
 
+  {  // Reindex Book while a pass is still waiting (its screen left part-done): the pass carries on.
+    cindro3::Ao3Library paused;
+    paused.setFolder(data + "/paused-data");
+    paused.begin(books);
+    const size_t total = paused.run.total;
+    CHECK(paused.step());  // one book done, the rest still queued
+    const size_t done = paused.run.done;
+    paused.reindex(books + "/Lantern Tide.epub");
+    CHECK(paused.busy());
+    CHECK(paused.run.total == total && paused.run.done == done);
+    while (paused.step()) {
+    }
+    CHECK(paused.run.done == total);
+    cindro3::Ao3Library whole;  // the same folder indexed without a pause finds the same fics
+    whole.setFolder(data + "/whole-data");
+    indexAll(whole, books);
+    CHECK(paused.ficCount() == whole.ficCount() && whole.ficCount() > 0);
+  }
+
   if (failures == 0) std::printf("ao3 library: all tests passed\n");
   return failures == 0 ? 0 : 1;
 }

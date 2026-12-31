@@ -145,10 +145,25 @@ build_tests() {
   out/test_pins out/test-pins.cfg
   c++ "${COMMON[@]}" tests/test_outline.cpp -o out/test_outline
   out/test_outline
+  c++ "${COMMON[@]}" tests/test_touch.cpp -o out/test_touch
+  out/test_touch
   build_host
   find out -name 'pane-*' -delete
   out/cindro3-host --host out/pane tests/pane_script.txt
   grep -q "night_mode=1" out/pane-settings.cfg && echo "pane: night mode saved"
+  # The pane shows only what the Kindle has (hardware.h): the simulator pretends to be a model by
+  # FBInk's name. Unknown (no CINDRO3_DEVICE): everything; Paperwhite 4: no warm light; Kindle 2014
+  # ("Basic"): no light, no Bluetooth.
+  local model expect
+  for model expect in "" "2 sliders, 4 tiles" "PaperWhite 4" "1 sliders, 4 tiles" "Basic" "0 sliders, 2 tiles"; do
+    find out -maxdepth 1 -name 'hw-*' -exec rm -rf {} +
+    CINDRO3_DEVICE="$model" out/cindro3-host --host out/hw tests/pane_script.txt > out/hw.txt 2> out/hw.log
+    if ! grep "pane:" out/hw.txt | head -1 | grep -q "pane: $expect"; then
+      echo "FAILED: the pane for '${model:-an unknown model}' should show $expect (see out/hw.txt)" >&2
+      exit 1
+    fi
+  done
+  echo "pane: only the light and radio controls this Kindle has (unknown, Paperwhite 4, Kindle 2014)"
   find out -name 'light-*' -delete
   out/cindro3-host --host out/light tests/light_script.txt > out/light.txt
   if grep -q "light: off, brightness 54%, warmth 75%" out/light.txt &&
@@ -608,6 +623,40 @@ build_tests() {
     echo "FAILED: deleting a book (see out/del.log, out/del-books, out/del-data)" >&2
     exit 1
   fi
+  # An updated fic (the same file re-downloaded with new chapters: bigger, so a new id) keeps its place
+  # and bookmarks when it's opened again, but a record left by a different fic that once had the same
+  # file name isn't taken over. Then deleting it erases every record: its own, an older version's,
+  # and a cover record from before 0.32.1 (no path in it, matched by title and author).
+  find out -maxdepth 1 -name 'up-*' -exec rm -rf {} +
+  mkdir -p out/up-books
+  cp out/books/Salt_and_Starlight.epub out/up-books/
+  CINDRO3_BOOKS=out/up-books out/cindro3-host --host out/up tests/update_read_script.txt > out/up1.txt 2> out/up1.log
+  printf 'padding' >> out/up-books/Salt_and_Starlight.epub
+  printf 'title=Some Other Fic\nauthor=Someone Else\nsource=out/up-books/Salt_and_Starlight.epub\nchapter=2\n' \
+    > out/up-data/books/0000dddd.cfg
+  CINDRO3_BOOKS=out/up-books out/cindro3-host --host out/up tests/update_reopen_script.txt > out/up2.txt 2> out/up2.log
+  if grep -q "bookmark: added" out/up1.log && grep -q "book: an updated book keeps its place" out/up2.log &&
+    grep "reader: chapter" out/up2.txt | head -1 | grep -q "page 4 of" &&
+    [ "$(ls out/up-data/books | wc -l | tr -d ' ')" = 1 ] && grep -qh "^bookmarks=1" out/up-data/books/*.cfg &&
+    ! grep -qh "Some Other Fic" out/up-data/books/*.cfg && [ "$(ls out/up-data/cache | wc -l | tr -d ' ')" = 1 ]; then
+    echo "update: a re-downloaded fic keeps its place and bookmarks (not another fic's)"
+  else
+    echo "FAILED: reopening an updated book (see out/up2.log, out/up-data)" >&2
+    exit 1
+  fi
+  printf 'title=Salt and Starlight\nauthor=M. Okafor\nsource=out/up-books/Salt_and_Starlight.epub\nchapter=0\n' \
+    > out/up-data/books/0000aaaa.cfg
+  printf 'title=Salt and Starlight\nauthor=M. Okafor\nno_cover=1\n' > out/up-data/books/0000bbbb.cfg
+  printf 'title=Another Book\nauthor=Someone\n' > out/up-data/books/0000cccc.cfg
+  mkdir -p out/up-data/cache/0000aaaa out/up-data/cache/0000bbbb
+  CINDRO3_BOOKS=out/up-books out/cindro3-host --host out/up tests/delete_script.txt > /dev/null 2> out/up3.log
+  if grep -q "book: deleted" out/up3.log && [ -z "$(ls -A out/up-books)" ] &&
+    [ "$(ls out/up-data/books)" = "0000cccc.cfg" ] && [ -z "$(ls -A out/up-data/cache)" ]; then
+    echo "update: deleting it erases its older versions' records and caches too"
+  else
+    echo "FAILED: deleting an updated book (see out/up3.log, out/up-data)" >&2
+    exit 1
+  fi
   # Deleting with PIN Lock on: start locked and unlock (PIN 2468), then delete a book from Browse All
   # Files: after Yes the PIN pad asks; Cancel keeps the book; the second time the PIN deletes it.
   find out -maxdepth 1 -name 'dp-*' -exec rm -rf {} +
@@ -758,17 +807,60 @@ build_tests() {
 build_kindle() {
   # Zig compiles for the Kindle's ARM chip (hard float, "kindlehf") and an old
   # glibc, so the program runs on the Kindle's own C library. Its C++ library is linked in.
+  # The CPU is the Cortex-A9, the oldest core on a hard-float Kindle (Paperwhite 4, Kindle 2019):
+  # it has no hardware divide and only VFPv3, so code built for the A7 (as before 0.32.1) dies there
+  # with "Illegal instruction". A9 code runs on every later core. (KOReader's kindlehf target makes
+  # the same choice for the same reason.)
   local target="arm-linux-gnueabihf.2.17"
-  local cpu="-mcpu=cortex_a7"
-  if [ ! -f "$FBINK/Release/libfbink.a" ]; then
-    (cd "$FBINK" && make staticlib KINDLE=1 MINIMAL=true CC="zig cc -target $target $cpu" AR="zig ar" \
-      RANLIB="zig ranlib" STRIP=true >/dev/null)
+  local cpu="-mcpu=cortex_a9"
+  # FBInk's library lives in its own folder: rebuild it whenever the target changes.
+  if [ ! -f "$FBINK/Release/libfbink.a" ] || [ "$(cat out/fbink-target.txt 2>/dev/null)" != "$target $cpu" ]; then
+    (cd "$FBINK" && make clean >/dev/null 2>&1; make staticlib KINDLE=1 MINIMAL=true CC="zig cc -target $target $cpu" \
+      AR="zig ar" RANLIB="zig ranlib" STRIP=true >/dev/null)
+    echo "$target $cpu" > out/fbink-target.txt
   fi
-  book_c_objects out/obj-kindle zig cc -target "$target" $cpu
-  zig c++ -target "$target" $cpu "${COMMON[@]}" -DCINDRO3_KINDLE -I"$FBINK" \
-    "${SOURCES[@]}" "${BOOK_OBJECTS[@]}" src/panel_kindle.cpp src/kindle_input.cpp "$FBINK/Release/libfbink.a" \
-    -s -o out/cindro3
+  book_c_objects out/obj-kindle-a9 zig cc -target "$target" $cpu
+  # With LLVM (Homebrew's llvm): link with symbols, check for instructions an A9 can't run (the
+  # symbols mark which bytes are code and which are data, so a constant that looks like a divide
+  # isn't counted), then strip with llvm-strip (Zig's objcopy can't strip ARM programs). Without
+  # LLVM: Zig strips while linking, and the check is skipped with a note.
+  local link=(zig c++ -target "$target" $cpu "${COMMON[@]}" -DCINDRO3_KINDLE -I"$FBINK"
+    "${SOURCES[@]}" "${BOOK_OBJECTS[@]}" src/panel_kindle.cpp src/kindle_input.cpp "$FBINK/Release/libfbink.a")
+  local od
+  od=$(llvm_tool llvm-objdump)
+  if [ -n "$od" ] && [ -x "$(dirname "$od")/llvm-strip" ]; then
+    "${link[@]}" -o out/cindro3-unstripped
+    check_kindle_cpu out/cindro3-unstripped
+    "$(dirname "$od")/llvm-strip" -o out/cindro3 out/cindro3-unstripped
+  else
+    echo "note: LLVM not found (brew install llvm), so the Cortex-A9 instruction check was skipped" >&2
+    "${link[@]}" -s -o out/cindro3
+  fi
   echo "built out/cindro3 for Kindle ($(file -b out/cindro3 | cut -d, -f1-2))"
+}
+
+# Fails the build if the Kindle program holds instructions a Cortex-A9 can't run (hardware divide,
+# VFPv4 fused multiply-add). Needs llvm-objdump (Homebrew's llvm); without it, says so and goes on.
+# An LLVM tool by name: on the PATH, or in Homebrew's llvm (which isn't put on the PATH). "" if none.
+llvm_tool() {
+  command -v "$1" 2>/dev/null || ls "/opt/homebrew/opt/llvm/bin/$1" "/usr/local/opt/llvm/bin/$1" 2>/dev/null | head -1 || true
+}
+
+check_kindle_cpu() {
+  local od
+  od=$(llvm_tool llvm-objdump)
+  if [ -z "$od" ]; then
+    echo "note: llvm-objdump not found (brew install llvm), so the Cortex-A9 instruction check was skipped" >&2
+    return 0
+  fi
+  local bad
+  # The binary's own attributes say "A9", which would hide these from the disassembler: decode with
+  # divide and VFPv4 switched on, so a stray A7-built object can't slip through.
+  bad=$("$od" -d --mattr=+hwdiv-arm,+hwdiv,+vfp4 "$1" | grep -c -E '[[:space:]](sdiv|udiv|vfma|vfms|vfnma|vfnms)([.[:space:]]|$)' || true)
+  if [ "$bad" -ne 0 ]; then
+    echo "FAILED: $1 has $bad instructions a Cortex-A9 Kindle can't run (Paperwhite 4, Kindle 2019)" >&2
+    exit 1
+  fi
 }
 
 build_package() {

@@ -64,6 +64,18 @@ int main(int argc, char** argv) {
     std::system(("rm -rf " + oldDir + " " + newDir).c_str());
   }
 
+  {  // A value with a line break (a chapter title spread over two lines) stays one value.
+    const std::string f = cfg + ".lines";
+    cindro3::SettingsFile w;
+    w.set("bmt0", "Chapter 3:\n      The Storm=Calm");
+    CHECK(w.save(f));
+    cindro3::SettingsFile r;
+    CHECK(r.load(f));
+    CHECK(r.get("bmt0") == "Chapter 3:       The Storm=Calm");
+    CHECK(r.get("      The Storm").empty());  // no stray key made of the second line
+    std::remove(f.c_str());
+  }
+
   if (failures == 0) std::printf("pins: all tests passed\n");
   return failures == 0 ? 0 : 1;
 }

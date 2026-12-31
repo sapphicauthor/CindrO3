@@ -15,9 +15,17 @@ Manual).
 
 ## Install or update CindrO3
 
-You need a **jailbroken Kindle on firmware 5.16 or newer** with **KPM**, the Kindle Package Manager
+You need a **jailbroken Kindle on firmware 5.16.3 or newer** with **KPM**, the Kindle Package Manager
 that comes with the current jailbreak (see [KindleModding](https://kindlemodding.org)). CindrO3 is
-built for Kindles that run "kindlehf" software, which is every Kindle on firmware 5.16 or newer.
+built for Kindles that run "kindlehf" software, which is every Kindle on firmware 5.16.3 or newer
+(Settings > Device Options > Device Info shows yours). Older firmware can't run it: CindrO3 says so
+on the screen and changes nothing.
+
+**Which Kindles:** CindrO3 has only been tested on the **Paperwhite (2024)**, the one Kindle its
+creator has. It should also work on the Paperwhite (2018), the Kindle (2019), (2022) and (2024), the
+Oasis (2019), the Scribe and the Colorsoft. On the Paperwhite (2021), one owner got a white screen
+with version 0.32.0, and the cause isn't known yet. If yours isn't a Paperwhite (2024), please say how it
+went (see **Reporting a problem** under [If something goes wrong](#if-something-goes-wrong)).
 
 **Over Wi-Fi (KPM):** type each line into the Kindle's search bar and press Enter.
 
@@ -74,7 +82,9 @@ CindrO3 reads the EPUB and TXT files on your Kindle: anything you download from 
   close it. Opening and closing it always cleans the screen with a full refresh, which also clears
   any ghosting (faint traces of earlier screens).
   - **Brightness** and **Warmth:** drag the bar, or tap **−** / **+** for one step. Warmth goes from
-    cool (left) to warm amber (right). The Kindle keeps your levels after the app closes.
+    cool (left) to warm amber (right). The Kindle keeps your levels after the app closes. The pane
+    shows only what your Kindle has: Warmth needs a warm light (Paperwhite 2021 and newer, Oasis 3,
+    Scribe, Colorsoft).
   - **Wi-Fi** and **Bluetooth:** on / off. With both off the Kindle is in **Airplane Mode** (the top
     of the pane says so); switch either one on to leave it.
   - **Night Mode:** white on black. **Backlight:** off remembers your brightness, on brings it back.
@@ -245,6 +255,8 @@ HTTPS-Only off).
 
 ## If something goes wrong
 
+- **CindrO3 stopped (code ...) on the screen:** it closed on its own. Please report it (see the
+  last item) with the log; the Kindle's home screen comes back by itself a few seconds later.
 - **The screen seems stuck:** first touch the screen (after waking, that brings up the wake
   screen). If nothing responds, hold the power button about 15 seconds until the Kindle restarts.
   Nothing the app does is permanent.
@@ -256,7 +268,8 @@ HTTPS-Only off).
   reader.
 - **Forgot the PIN:** see **PIN Lock** above.
 - **Reporting a problem:** open an issue on GitHub, and attach `kmc/kpm/packages/cindro3/cindro3.log`
-  from the Kindle if you can. The log never names your books or fics.
+  from the Kindle if you can, with your Kindle model and firmware version. The log never names your
+  books or fics, and never holds your serial number.
 
 ## Remove CindrO3
 

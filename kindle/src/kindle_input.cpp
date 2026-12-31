@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 
 namespace cindro3 {
 
@@ -97,7 +98,17 @@ bool KindleInput::openTouch(int screenWidth, int screenHeight, bool swapAxes, bo
     *error = "no /dev/input";
     return false;
   }
-  std::string found;
+  // A touchscreen reports absolute positions: multi-touch (ABS_MT_POSITION_*) or a single point
+  // (ABS_X/ABS_Y). A multi-touch device wins over a single-point one wherever it is in the list,
+  // so a pen digitizer (single-point) is never taken for the touchscreen.
+  struct Candidate {
+    std::string path, name;
+    bool mt = false, slots = false;
+    int slotCount = 0;
+    input_absinfo ax{}, ay{};
+  };
+  Candidate best;
+  bool haveBest = false;
   while (dirent* entry = readdir(dir)) {
     if (std::strncmp(entry->d_name, "event", 5) != 0) continue;
     const std::string path = std::string("/dev/input/") + entry->d_name;
@@ -105,32 +116,52 @@ bool KindleInput::openTouch(int screenWidth, int screenHeight, bool swapAxes, bo
     if (fd < 0) continue;
     char name[64] = {};
     ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name);
-    input_absinfo ax{}, ay{};
-    // A touchscreen reports absolute multi-touch (or single-touch) positions.
-    const bool mt = hasAbs(fd, ABS_MT_POSITION_X, &ax) && hasAbs(fd, ABS_MT_POSITION_Y, &ay);
-    const bool st = !mt && hasAbs(fd, ABS_X, &ax) && hasAbs(fd, ABS_Y, &ay);
-    if (mt || st) {
-      touchFd_ = fd;
-      mt_ = mt;
-      minX_ = ax.minimum;
-      maxX_ = ax.maximum;
-      minY_ = ay.minimum;
-      maxY_ = ay.maximum;
-      found = path + " (" + name + ")";
-      break;
-    }
+    Candidate c;
+    c.path = path;
+    c.name = name;
+    input_absinfo slot{};
+    c.mt = hasAbs(fd, ABS_MT_POSITION_X, &c.ax) && hasAbs(fd, ABS_MT_POSITION_Y, &c.ay);
+    c.slots = c.mt && hasAbs(fd, ABS_MT_SLOT, &slot);
+    c.slotCount = c.slots ? slot.maximum + 1 : 0;
+    const bool st = !c.mt && hasAbs(fd, ABS_X, &c.ax) && hasAbs(fd, ABS_Y, &c.ay);
     close(fd);
+    std::fprintf(stderr, "input: %s (%s)%s\n", path.c_str(), name,
+                 c.mt ? (c.slots ? " multi-touch" : " multi-touch, no slots") : st ? " single-point" : "");
+    if ((c.mt || st) && (!haveBest || (c.mt && !best.mt))) {
+      best = c;
+      haveBest = true;
+    }
   }
   closedir(dir);
-  if (touchFd_ < 0) {
+  if (!haveBest) {
     *error = "no touchscreen found in /dev/input";
     return false;
   }
+  touchFd_ = open(best.path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+  if (touchFd_ < 0) {
+    *error = "could not open the touchscreen " + best.path;
+    return false;
+  }
+  decoder_ = TouchDecoder(best.mt, best.slots);
+  mt_ = best.mt;
+  slots_ = best.slots ? best.slotCount : 0;
+  {
+    unsigned long keyBits[KEY_MAX / (8 * sizeof(unsigned long)) + 1] = {};
+    const size_t bits = 8 * sizeof(unsigned long);
+    hasBtnTouch_ = ioctl(touchFd_, EVIOCGBIT(EV_KEY, sizeof(keyBits)), keyBits) >= 0 &&
+                   ((keyBits[BTN_TOUCH / bits] >> (BTN_TOUCH % bits)) & 1UL);
+  }
+  minX_ = best.ax.minimum;
+  maxX_ = best.ax.maximum;
+  minY_ = best.ay.minimum;
+  maxY_ = best.ay.maximum;
+  const std::string found = best.path + " (" + best.name + ")";
   if (ioctl(touchFd_, EVIOCGRAB, 1) != 0) {
     std::fprintf(stderr, "warning: could not grab %s\n", found.c_str());
   }
-  std::fprintf(stderr, "touch: %s x %d..%d y %d..%d -> screen %dx%d (swap %d, mirror x %d y %d)\n",
-               found.c_str(), minX_, maxX_, minY_, maxY_, screenW_, screenH_, swap_, mirrorX_, mirrorY_);
+  std::fprintf(stderr, "touch: %s %s, x %d..%d y %d..%d -> screen %dx%d (swap %d, mirror x %d y %d)\n",
+               found.c_str(), best.mt ? (best.slots ? "multi-touch" : "multi-touch without slots") : "single-point",
+               minX_, maxX_, minY_, maxY_, screenW_, screenH_, swap_, mirrorX_, mirrorY_);
   return true;
 }
 
@@ -166,6 +197,77 @@ void KindleInput::mapPoint(int rawX, int rawY, int& x, int& y) const {
   }
 }
 
+// One frame of fingers (from TouchDecoder) -> the gesture classifier.
+void KindleInput::handleFrame(const TouchFrame& f, GestureClassifier& gestures) {
+  const int fingers = f.fingers;
+  // --- Two fingers: a pinch/spread. The one-finger gesture is cancelled on pinchBegin, so a
+  // pinch can't also turn a page. ---
+  if (fingers == 2) {
+    int x0, y0, x1, y1;
+    mapPoint(f.rawX[0], f.rawY[0], x0, y0);
+    mapPoint(f.rawX[1], f.rawY[1], x1, y1);
+    const int dx = x1 - x0, dy = y1 - y0;
+    const int sep = static_cast<int>(std::lround(std::sqrt(static_cast<double>(dx * dx + dy * dy))));
+    if (!gestures.pinchActive()) gestures.pinchBegin(sep);
+    else gestures.pinchUpdate(sep);
+    wasContact_ = true;
+    return;
+  }
+  if (gestures.pinchActive()) gestures.pinchEnd();
+
+  // --- One finger (or none): the usual taps and swipes. ---
+  if (fingers == 1) {
+    int x, y;
+    mapPoint(f.rawX[0], f.rawY[0], x, y);
+    if (!wasContact_) gestures.down(nowMs(), x, y);
+    else gestures.move(x, y);
+  } else if (fingers == 0 && wasContact_) {
+    gestures.up(nowMs());
+  }
+  wasContact_ = fingers >= 1;
+}
+
+// After the kernel's buffer overflowed: what is on the panel right now, straight from the kernel.
+TouchState KindleInput::queryTouchState() const {
+  TouchState st;
+  unsigned long keys[KEY_MAX / (8 * sizeof(unsigned long)) + 1] = {};
+  // Only a panel that has BTN_TOUCH can say "nothing down" with it (otherwise the bit is always 0).
+  if (hasBtnTouch_ && ioctl(touchFd_, EVIOCGKEY(sizeof(keys)), keys) >= 0) {
+    const size_t bits = 8 * sizeof(unsigned long);
+    st.touchKnown = true;
+    st.touchDown = (keys[BTN_TOUCH / bits] >> (BTN_TOUCH % bits)) & 1UL;
+  }
+  if (mt_ && slots_ > 0) {
+    input_absinfo slot{};
+    if (ioctl(touchFd_, EVIOCGABS(ABS_MT_SLOT), &slot) == 0) {
+      // EVIOCGMTSLOTS fills one value per slot after the event code.
+      std::vector<int32_t> ids(1 + static_cast<size_t>(slots_)), xs(ids.size()), ys(ids.size());
+      ids[0] = ABS_MT_TRACKING_ID;
+      xs[0] = ABS_MT_POSITION_X;
+      ys[0] = ABS_MT_POSITION_Y;
+      const size_t bytes = ids.size() * sizeof(int32_t);
+      if (ioctl(touchFd_, EVIOCGMTSLOTS(bytes), ids.data()) >= 0 && ioctl(touchFd_, EVIOCGMTSLOTS(bytes), xs.data()) >= 0 &&
+          ioctl(touchFd_, EVIOCGMTSLOTS(bytes), ys.data()) >= 0) {
+        st.slotsKnown = true;
+        st.slot = slot.value;
+        for (int i = 0; i < kMaxTouchSlots && i < slots_; ++i) {
+          st.id[i] = ids[1 + i];
+          st.x[i] = xs[1 + i];
+          st.y[i] = ys[1 + i];
+        }
+      }
+    }
+  } else if (!mt_) {
+    input_absinfo ax{}, ay{};
+    if (ioctl(touchFd_, EVIOCGABS(ABS_X), &ax) == 0 && ioctl(touchFd_, EVIOCGABS(ABS_Y), &ay) == 0) {
+      st.pointKnown = true;
+      st.px = ax.value;
+      st.py = ay.value;
+    }
+  }
+  return st;
+}
+
 void KindleInput::readTouch(GestureClassifier& gestures) {
   input_event ev[64];
   for (;;) {
@@ -173,57 +275,19 @@ void KindleInput::readTouch(GestureClassifier& gestures) {
     if (n <= 0) return;
     for (size_t i = 0; i < static_cast<size_t>(n) / sizeof(input_event); ++i) {
       const input_event& e = ev[i];
-      if (e.type == EV_ABS) {
-        if (mt_) {
-          // Multi-touch protocol B: ABS_MT_SLOT selects which finger the next fields describe;
-          // ABS_MT_TRACKING_ID >= 0 means that slot has a finger, -1 means it lifted.
-          switch (e.code) {
-            case ABS_MT_SLOT: curSlot_ = e.value; break;
-            case ABS_MT_TRACKING_ID:
-              if (curSlot_ >= 0 && curSlot_ < 2) slot_[curSlot_].active = e.value >= 0;
-              break;
-            case ABS_MT_POSITION_X:
-              if (curSlot_ >= 0 && curSlot_ < 2) slot_[curSlot_].rawX = e.value;
-              break;
-            case ABS_MT_POSITION_Y:
-              if (curSlot_ >= 0 && curSlot_ < 2) slot_[curSlot_].rawY = e.value;
-              break;
-          }
-        } else {  // single-touch device: one point, pressed/released by BTN_TOUCH
-          if (e.code == ABS_X) slot_[0].rawX = e.value;
-          if (e.code == ABS_Y) slot_[0].rawY = e.value;
+      // The decoder (touch_decoder.h) knows each kind of Kindle panel; it hands back a frame of
+      // fingers at every SYN_REPORT.
+      TouchFrame f;
+      if (decoder_.feed(e.type, e.code, e.value, &f)) {
+        handleFrame(f, gestures);
+      } else if (decoder_.resyncDue()) {
+        // Everything still queued is older than the state about to be read: drop it (the rest of
+        // this batch, and whatever the kernel holds), then read the panel's state.
+        std::fprintf(stderr, "touch: events were dropped, reading the panel's state again\n");
+        while (read(touchFd_, ev, sizeof(ev)) > 0) {
         }
-      } else if (e.type == EV_KEY && e.code == BTN_TOUCH) {
-        if (!mt_) slot_[0].active = e.value != 0;  // on MT panels the tracking id already covers this
-      } else if (e.type == EV_SYN && e.code == SYN_REPORT) {
-        const int fingers = (slot_[0].active ? 1 : 0) + (slot_[1].active ? 1 : 0);
-        const int primary = slot_[0].active ? 0 : (slot_[1].active ? 1 : -1);  // lowest active slot
-
-        // --- Two fingers: a pinch/spread. The one-finger gesture is cancelled on pinchBegin, so a
-        // pinch can't also turn a page. ---
-        if (fingers == 2) {
-          int x0, y0, x1, y1;
-          mapPoint(slot_[0].rawX, slot_[0].rawY, x0, y0);
-          mapPoint(slot_[1].rawX, slot_[1].rawY, x1, y1);
-          const int dx = x1 - x0, dy = y1 - y0;
-          const int sep = static_cast<int>(std::lround(std::sqrt(static_cast<double>(dx * dx + dy * dy))));
-          if (!gestures.pinchActive()) gestures.pinchBegin(sep);
-          else gestures.pinchUpdate(sep);
-          wasContact_ = true;
-          continue;
-        }
-        if (gestures.pinchActive()) gestures.pinchEnd();
-
-        // --- One finger (or none): the usual taps and swipes. ---
-        if (fingers == 1 && primary >= 0) {
-          int x, y;
-          mapPoint(slot_[primary].rawX, slot_[primary].rawY, x, y);
-          if (!wasContact_) gestures.down(nowMs(), x, y);
-          else gestures.move(x, y);
-        } else if (fingers == 0 && wasContact_) {
-          gestures.up(nowMs());
-        }
-        wasContact_ = fingers >= 1;
+        handleFrame(decoder_.resync(queryTouchState()), gestures);
+        return;
       }
     }
   }

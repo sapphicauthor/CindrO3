@@ -20,6 +20,7 @@
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -175,6 +176,7 @@ struct TocRow {
 // One bookmark for the home "Bookmarks" screen, which gathers them from every book.
 struct GlobalBookmark {
   std::string book;   // the book's file path (to reopen it)
+  std::string record; // the DATA/books/<id>.cfg it's kept in (an updated book's old id, until reopened)
   std::string title;  // the book's title
   cindro3::Bookmark mark;
 };
@@ -225,6 +227,7 @@ struct State {
   // Pull-down pane.
   bool paneOpen = false, closePane = false;
   int16_t paneBottom = 0;
+  cindro3::Hardware hardware;  // what this Kindle has (light, warm light, Bluetooth): hardware.h
   int16_t openBand = 0;  // taps above this line (the header band) open the pane
 
   // Fonts screen.
@@ -416,6 +419,103 @@ std::string bookProgressPath(const State& state, const std::string& book) {
   return state.dataDir + "/books/" + cindro3::bookIdFor(book) + ".cfg";
 }
 
+void removeTree(const std::string& path);
+
+// The records in DATA/books/ (one .cfg per book id) for which `match(record)` is true. A book's id
+// mixes in its file size, so a fic re-downloaded with new chapters gets a new id, and its old record
+// (place, bookmarks, title) stays under the old one: these find such records by what's in them.
+template <typename Match>
+std::vector<std::string> recordsWhere(const State& state, Match match) {
+  std::vector<std::string> found;
+  const std::string dir = state.dataDir + "/books";
+  DIR* d = opendir(dir.c_str());
+  if (!d) return found;
+  while (dirent* entry = readdir(d)) {
+    const std::string name = entry->d_name;
+    if (name.size() < 5 || name.compare(name.size() - 4, 4, ".cfg") != 0) continue;
+    cindro3::SettingsFile f;
+    if (f.load(dir + "/" + name) && match(f)) found.push_back(dir + "/" + name);
+  }
+  closedir(d);
+  return found;
+}
+
+// Every record that names `book` as its file (written by reading it, or by loading its cover).
+std::vector<std::string> recordsOf(const State& state, const std::string& book) {
+  return recordsWhere(state, [&](const cindro3::SettingsFile& f) { return f.get("source") == book; });
+}
+
+// A record's id is its file name; its page layouts and cover pictures are in DATA/cache/<id>/.
+std::string cacheOfRecord(const State& state, const std::string& record) {
+  const size_t slash = record.rfind('/');
+  return state.dataDir + "/cache/" + record.substr(slash + 1, record.size() - slash - 1 - 4);
+}
+
+void removeRecord(const State& state, const std::string& record) {
+  std::remove(record.c_str());
+  removeTree(cacheOfRecord(state, record));
+}
+
+// Titles compared as a reader would: case and spaces at the ends don't matter.
+bool sameName(std::string a, std::string b) {
+  const auto tidy = [](std::string& s) {
+    const size_t start = s.find_first_not_of(" \t"), end = s.find_last_not_of(" \t");
+    s = start == std::string::npos ? std::string() : s.substr(start, end - start + 1);
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  };
+  tidy(a);
+  tidy(b);
+  return a == b;
+}
+
+// Opening a book that was updated (same path, new size, so a new id) and hasn't been read since:
+// the newest old record with a reading place moves to the new id, so the place and bookmarks carry
+// over, if it looks like the same work: the same title or the same author (a fic renamed on AO3
+// keeps its author; a different fic downloaded under a deleted one's file name shares neither).
+// The other old records for the path go, with their layouts and covers, except any that hold
+// bookmarks: those are never thrown away (they stay listed under Bookmarks; deleting the book
+// erases them).
+void adoptRecordOfUpdatedBook(State& state, const std::string& book) {
+  const std::string now = state.dataDir + "/books/" + cindro3::bookIdFor(book) + ".cfg";
+  cindro3::SettingsFile current;
+  current.load(now);
+  if (!current.get("chapter").empty()) return;  // read under this id already
+  const std::string title = state.reader->title(), author = state.reader->author();
+  std::string best;
+  time_t bestTime = 0;
+  std::vector<std::string> others;
+  for (const std::string& old : recordsOf(state, book)) {
+    if (old == now) continue;
+    cindro3::SettingsFile f;
+    f.load(old);
+    struct stat st;
+    const time_t when = stat(old.c_str(), &st) == 0 ? st.st_mtime : 0;
+    const bool sameWork = (!title.empty() && sameName(f.get("title"), title)) ||
+                          (!author.empty() && sameName(f.get("author"), author));
+    if (sameWork && !f.get("chapter").empty() && (best.empty() || when > bestTime)) {
+      if (!best.empty()) others.push_back(best);
+      best = old;
+      bestTime = when;
+    } else {
+      others.push_back(old);
+    }
+  }
+  for (const std::string& old : others) {
+    cindro3::SettingsFile f;
+    f.load(old);
+    if (f.getInt("bookmarks", 0) == 0) removeRecord(state, old);
+  }
+  if (best.empty()) return;
+  removeTree(cacheOfRecord(state, best));  // the old version's layouts and cover don't fit the new one
+  if (std::rename(best.c_str(), now.c_str()) != 0) return;
+  cindro3::SettingsFile moved;  // the old version's "no cover" doesn't hold for the new one
+  if (moved.load(now) && !moved.get("no_cover").empty()) {
+    moved.erase("no_cover");
+    moved.save(now);
+  }
+  std::fprintf(stderr, "book: an updated book keeps its place and bookmarks\n");
+}
+
 cindro3::BookProgress progressOf(const State& state, const std::string& book) {
   cindro3::BookProgress progress;
   progress.load(bookProgressPath(state, book));
@@ -491,13 +591,14 @@ void buildAllBookmarks(State& state) {
     if (!progress.load(cfg)) continue;
     // A book we know the path of, but whose file is gone: forget it entirely.
     if (!progress.source.empty() && !fileExists(progress.source)) {
-      std::remove(cfg.c_str());
+      removeRecord(state, cfg);  // and its page layouts and cover pictures
       continue;
     }
     if (progress.source.empty() || !fileExists(progress.source)) continue;  // can't reopen it: skip
     for (const cindro3::Bookmark& m : cindro3::loadBookmarks(cfg)) {
       GlobalBookmark g;
       g.book = progress.source;
+      g.record = cfg;
       g.title = !progress.title.empty() ? progress.title : displayTitle(state, progress.source);
       g.mark = m;
       state.allBookmarks.push_back(g);
@@ -572,10 +673,37 @@ void wipeBook(State& state, const std::string& book) {
   }
   // The book's id mixes in its file size, so work out every path *before* the file is gone.
   const std::string placeFile = bookProgressPath(state, book);
+  // Its title and author, wherever they're known (its record, older versions' records, the AO3
+  // index), to find cover records from before 0.32.1 that don't name their file.
+  std::vector<std::pair<std::string, std::string>> names;
+  const auto addName = [&](const std::string& t, const std::string& a) {
+    if (!t.empty()) names.emplace_back(t, a);
+  };
+  {
+    const cindro3::BookProgress known = progressOf(state, book);
+    addName(known.title, known.author);
+    for (const std::string& record : recordsOf(state, book)) {
+      cindro3::SettingsFile f;
+      if (f.load(record)) addName(f.get("title"), f.get("author"));
+    }
+    ensureAo3(state);
+    if (const cindro3::Ao3Entry* e = state.ao3.find(book)) addName(e->fic.title, e->fic.author);
+  }
   const std::string cacheDir = state.dataDir + "/cache/" + cindro3::bookIdFor(book);
   std::remove(book.c_str());        // the book itself
   std::remove(placeFile.c_str());   // its reading place, title, bookmarks
   removeTree(cacheDir);             // its page layouts and cover pictures
+  for (const std::string& record : recordsOf(state, book)) removeRecord(state, record);  // earlier versions
+  // Cover records from before 0.32.1 don't name their file: those with this book's title and author go
+  // too (at worst another copy of the same work loses its cached cover, which comes back).
+  for (const std::string& record : recordsWhere(state, [&](const cindro3::SettingsFile& f) {
+         if (!f.get("source").empty()) return false;
+         for (const auto& n : names) {
+           if (sameName(f.get("title"), n.first) && sameName(f.get("author"), n.second)) return true;
+         }
+         return false;
+       }))
+    removeRecord(state, record);
   const size_t dot = book.rfind('.'), slash = book.rfind('/');
   if (dot != std::string::npos && (slash == std::string::npos || dot > slash)) {
     removeTree(book.substr(0, dot) + ".sdr");  // a reader's sidecar folder (book.epub -> book.sdr/)
@@ -597,10 +725,15 @@ void wipeBook(State& state, const std::string& book) {
   }
   state.folder.open(state.folder.path());  // the Library list without it
   ensureAo3(state);  // and out of the AO3 Library's index (its title, tags and summary)
-  if (state.ao3.find(book)) {
-    state.ao3.forget(book);
+  // forget() runs even for a book without a row: its marks may be kept aside (another AO3 folder)
+  // and its failures.log lines must go too.
+  const bool listed = state.ao3.find(book) != nullptr;
+  state.ao3.forget(book);
+  if (listed) {
     state.ao3.save();
     ao3Rebuild(state);
+  } else {
+    state.ao3.saveMarks();
   }
   buildCarousel(state);
   // The Kindle's own library may still list it until it rescans: the launcher asks for that once
@@ -3003,7 +3136,7 @@ void paneScreen(App::ScreenType& screen, void* user) {
   auto& state = *static_cast<State*>(user);
   const cindro3::PaneActions actions{ActionPaneTile, ActionBrightness, ActionBrightnessStep, ActionWarmth,
                                     ActionWarmthStep};
-  cindro3::buildPane(screen, state.settings, *state.light, *state.radios, state.paneBottom, actions);
+  cindro3::buildPane(screen, state.settings, *state.light, *state.radios, state.hardware, state.paneBottom, actions);
 }
 
 void handlePaneTile(const ui::ActionEvent& event, void* user) {
@@ -3802,6 +3935,7 @@ void openBook(State& state, const std::string& path) {
     return;
   }
   applyReaderStyle(state);
+  adoptRecordOfUpdatedBook(state, path);
   const cindro3::BookProgress progress = progressOf(state, path);
   // Normally resume where we left off; when opened from a bookmark, land on the bookmark instead.
   const cindro3::ReadingPosition target =
@@ -4012,7 +4146,8 @@ void measureLayout(State& state) {
     state.fonts->useBoldAt(*state.target, kKeypadSlot, tall * kPinKeyFraction * 0.5 / (P(100) / 100.0));
   }
   state.openBand = state.app->theme().headerHeight;
-  state.paneBottom = cindro3::paneBottom(state.app->theme(), state.target->lineHeight(ui::FONT_SLOT_SMALL));
+  state.paneBottom =
+      cindro3::paneBottom(state.app->theme(), state.target->lineHeight(ui::FONT_SLOT_SMALL), state.hardware);
   state.menuTop = state.menuApp ? static_cast<int16_t>(viewH(state) - readerMenuHeight(state)) : 0;
 }
 
@@ -4902,6 +5037,20 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "cindro3: %s\n", error.c_str());
     return 1;
   }
+  // Start-up, step by step, into cindro3.log (on the Kindle only): when a Kindle we've never tried
+  // shows nothing, the last line says how far it got, and the first says what hardware it is.
+  const long long startMs = steadyMs();
+  auto startStep = [&](const char* what) {
+    if (!host) std::fprintf(stderr, "start: %s (%lld ms)\n", what, steadyMs() - startMs);
+  };
+  if (!host) {
+    std::fprintf(stderr, "start: %s\n", panel->describe().c_str());
+    if (FILE* mem = std::fopen("/proc/meminfo", "r")) {  // its first line: MemTotal
+      char line[128] = {};
+      if (std::fgets(line, sizeof(line), mem)) std::fprintf(stderr, "start: %s", line);
+      std::fclose(mem);
+    }
+  }
 
   std::memset(panel->buffer(), 0xFF, static_cast<size_t>(panel->rowBytes()) * panel->height());
   ui::DisplayTarget target(panel->buffer(), static_cast<int16_t>(panel->width()),
@@ -4932,6 +5081,7 @@ int main(int argc, char** argv) {
   } else {
     folders = cindro3::FontLibrary::kindleFolders(fontDir);
   }
+  startStep("fonts");
   library.scan(folders);
   std::fprintf(stderr, "fonts: %zu families (%d files skipped: no English letters, or unreadable)\n",
                library.families().size(), library.skippedFiles());
@@ -4960,6 +5110,7 @@ int main(int argc, char** argv) {
   pane.setTheme(kindleTheme(target));
   menu.setTheme(kindleTheme(target));
 
+  startStep("reader");
   static cindro3::Reader reader;
   const char* hyphenEnv = std::getenv("CINDRO3_HYPHENATION");
   if (!reader.loadHyphenation(hyphenEnv ? hyphenEnv : "data/hyph-en-us.fibh")) {
@@ -4971,11 +5122,24 @@ int main(int argc, char** argv) {
   state.app = &app;
   state.paneApp = &pane;
   state.menuApp = &menu;
+  startStep("light and radios");
   cindro3::Frontlight light(!host);  // the real light on the Kindle, pretend levels on a computer
   state.light = &light;
   light.rememberOnLevel(settings.lightLevel);
   cindro3::Radios radios(!host);  // the real radios on the Kindle, pretend ones on a computer
   state.radios = &radios;
+  // What this Kindle has, by FBInk's name for the model. The simulator pretends to be the model named
+  // in CINDRO3_DEVICE (e.g. "PaperWhite 4"); without it, or on a model the table doesn't know, the pane
+  // shows every control, as before.
+  const char* deviceEnv = std::getenv("CINDRO3_DEVICE");
+  state.hardware = cindro3::Hardware::forModel(host ? (deviceEnv ? deviceEnv : "") : panel->model());
+  light.setHardware(state.hardware.frontlight, state.hardware.warmth);
+  radios.setHasBluetooth(state.hardware.bluetooth);
+  std::fprintf(stderr, "hardware: %s%s: light %s, warm light %s, Bluetooth %s\n",
+               state.hardware.model.empty() ? "unknown model" : state.hardware.model.c_str(),
+               state.hardware.known || state.hardware.model.empty() ? "" : " (not in the table)",
+               state.hardware.frontlight ? "yes" : "no", state.hardware.warmth ? "yes" : "no",
+               state.hardware.bluetooth ? "yes" : "no");
   state.settings = settings;
   state.target = &target;
   state.fonts = &fonts;
@@ -5359,6 +5523,7 @@ int main(int argc, char** argv) {
                state.settings.path.c_str(), state.settings.nightMode ? "on" : "off",
                state.settings.uiFont.empty() ? "CindrO3's own" : state.settings.uiFont.c_str(), state.settings.screen.c_str(),
                state.settings.fontsPage + 1, state.settings.lightLevel);
+  startStep("first screen");
   const std::string startScreen = state.settings.screen;
   if (startScreen == "reader" && fileExists(state.settings.lastBook)) startOpening(state, state.settings.lastBook);
   else if (startScreen == "fonts") go(state, Page::Fonts);
@@ -5375,11 +5540,13 @@ int main(int argc, char** argv) {
   cindro3::KindleInput input;
   if (!host) state.rotateTouch = [&input](int o) { input.setRotation(o); };
   if (!host) {
+    startStep("touch");
     const auto q = panel->touchQuirks();
     if (!input.openTouch(panel->width(), panel->height(), q.swapAxes, q.mirrorX, q.mirrorY, &error)) {
       std::fprintf(stderr, "cindro3: %s\n", error.c_str());
       return 1;
     }
+    startStep("power listeners");
     input.watchPower();
   }
 #endif
@@ -5389,6 +5556,7 @@ int main(int argc, char** argv) {
   uint32_t clock = 0;
   bool releaseAfterPoll = false;
   uint32_t lastRenderMs = 0, lastLightMs = 0, loopMs = 0;
+  bool firstFrameShown = false;
   int16_t screenW = static_cast<int16_t>(panel->width()), screenH = static_cast<int16_t>(panel->height());
 
   // Opening from the Kindle library: its book titles can linger (and the Kindle may still be
@@ -5396,6 +5564,7 @@ int main(int argc, char** argv) {
   // then the first screen in a full refresh and again a moment later (cleanTwice), so nothing of
   // the Kindle's screen ghosts through.
   if (!host) {
+    startStep("black flash");
     std::memset(panel->buffer(), 0x00, static_cast<size_t>(panel->rowBytes()) * panel->height());
     panel->present(cindro3::Refresh::Full);
     cleanTwice(state);
@@ -5442,11 +5611,18 @@ int main(int argc, char** argv) {
                         (state.page == Page::Home && !overlay);
       state.fullRefreshNext = false;
       panel->present(full ? cindro3::Refresh::Full : cindro3::Refresh::Fast);
+      if (!firstFrameShown) {
+        firstFrameShown = true;
+        startStep("first frame shown");
+      }
       if (host) {
         std::printf("  light: %s, brightness %d%%, warmth %d%%\n", light.on() ? "on" : "off",
                     cindro3::Frontlight::percent(light.brightness()), cindro3::Frontlight::percent(light.warmth()));
         std::printf("  radios: wifi %s, bluetooth %s%s\n", radios.wifi() ? "on" : "off",
                     radios.bluetooth() ? "on" : "off", radios.airplane() ? ", Airplane Mode" : "");
+        if (state.paneOpen)
+          std::printf("  pane: %d sliders, %d tiles, %d px tall\n", cindro3::paneSlidersShown(state.hardware),
+                      cindro3::paneTilesShown(state.hardware), state.paneBottom);
         if (state.page == Page::PinLock)
           std::printf("  pin: %s, %zu of 4\n", state.pin.message, state.pin.digits.size());
         if (state.page == Page::Reader && reader.isOpen()) {
@@ -5994,9 +6170,11 @@ int main(int argc, char** argv) {
         if (state.confirmKind == kConfirmAllBookmark) {
           if (idx < static_cast<int>(state.allBookmarks.size())) {
             const GlobalBookmark g = state.allBookmarks[static_cast<size_t>(idx)];
-            std::vector<cindro3::Bookmark> marks = cindro3::loadBookmarks(bookProgressPath(state, g.book));
+            // The record it was listed from (not the book's current id: an updated book that hasn't
+            // been reopened still keeps its bookmarks under the old one).
+            std::vector<cindro3::Bookmark> marks = cindro3::loadBookmarks(g.record);
             cindro3::toggleBookmark(marks, g.mark.chapter, g.mark.character, g.mark.permille);  // removes it
-            cindro3::saveBookmarks(bookProgressPath(state, g.book), marks);
+            cindro3::saveBookmarks(g.record, marks);
             if (state.reader->isOpen() && state.reader->path() == g.book) state.bookmarks = marks;
             buildAllBookmarks(state);
           }

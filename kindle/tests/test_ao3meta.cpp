@@ -133,6 +133,13 @@ int main() {
   eq(f.complete, true, "fff complete");
   eq(f.words, 45678L, "fff words");
   eqs(f.updated, "2020-02-02", "fff updated");
+  {  // "Incomplete" contains "complete": it must not count as finished.
+    std::string wip = fffTitle;
+    wip.replace(wip.find("Status:</b> Completed"), std::string("Status:</b> Completed").size(), "Status:</b> Incomplete");
+    Ao3Fic g;
+    if (ao3meta::parse(fffOpf, {wip}, &g)) eq(g.complete, false, "fff Incomplete is not complete");
+    else std::printf("FAIL FanFicFare WIP not recognised\n");
+  }
   eqs(f.summary, "Line one.\nLine two.", "fff summary");
 
   // Spine paths are resolved against the OPF folder and %20 is decoded.

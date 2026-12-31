@@ -7,7 +7,8 @@ Context for AI agents and developers working on this repo. Pair with `README.md`
 ## What this project is
 
 CindrO3: a fork of AvesO3 (the AO3-focused CrossPoint fork, by SiliconAves, and sapphicauthor's port of
-it) for a jailbroken Kindle Paperwhite 2024 (firmware 5.16+). Renamed from "AvesO3 for
+it) for a jailbroken Kindle Paperwhite 2024 (firmware 5.16.3+, "kindlehf"; other Kindles are
+supported blind, see `docs/DEVICES.md`). Renamed from "AvesO3 for
 Kindle" in 0.24.0: the app, its files and its data say CindrO3; "AvesO3" appears only where we
 credit the fork or point at an upstream design ("AvesO3's PinLockActivity"), and in the Firefox
 extension's real name, Send to AvesO3.
@@ -40,8 +41,16 @@ events. Porting AvesO3's own auto-sleep timer would fight the Kindle and cause e
   chapter + character offset, so it survives font/size changes.
 - `gesture.h` — pure `GestureClassifier`: down/move/up → taps, long presses, swipes, and pinch
   (`pinchBegin/Update/End`, signed `pinchSteps`). Unit-tested, no hardware.
-- `kindle_input.{h,cpp}` — Kindle-only: reads the touch evdev node (`fts_ts`, type-B multi-touch —
-  tracks two slots for pinch) and the power service. `watchPower()` runs two `lipc-wait-event -m
+- `touch_decoder.h` — pure `TouchDecoder`: raw evdev events → a `TouchFrame` (0–2 fingers) per
+  SYN_REPORT, for all three Kindle panel kinds: protocol B (slots, tracking id -1 lifts), "snow"
+  (Kindle 2019: no slot axis, the tracking id names the finger, only `BTN_TOUCH 0` lifts) and single
+  touch. `BTN_TOUCH 0` lifts every finger on every kind; after `SYN_DROPPED` it waits for `resync()`
+  with the kernel's real state (`KindleInput::queryTouchState`, EVIOCGKEY/EVIOCGMTSLOTS), never a
+  made-up lift. Slotless tracking ids get slots through a small table. Unit test
+  `tests/test_touch.cpp`: it's the only check non-PW6 panels get before a device.
+- `kindle_input.{h,cpp}` — Kindle-only: finds the touchscreen (logs every input device; a
+  multi-touch device beats a single-point one such as a pen), feeds `TouchDecoder` (`fts_ts` on the
+  PW6, protocol B, two slots for pinch), and the power service. `watchPower()` runs two `lipc-wait-event -m
   com.lab126.powerd <event>` children (`goingToScreenSaver`, `outOfScreenSaver`), one pipe each;
   `pump()` returns `PowerEvent::Sleep/Wake`. `pressPowerButton()` = `lipc-set-prop -i
   com.lab126.powerd powerButton 1` (fallback `powerd_test -p`).
@@ -88,6 +97,12 @@ events. Porting AvesO3's own auto-sleep timer would fight the Kindle and cause e
   path from `Settings::recent/pinned/lastBook`, the in-memory cover maps, the carousel and lists.
   Logs that a book was deleted, never which (privacy). The confirm dialog is shared:
   `confirmKind` = `kConfirmBookmark` / `kConfirmAllBookmark` / `kConfirmBook`.
+- `hardware.h` — `Hardware::forModel(FBInk device name)`: front light / warm light / Bluetooth per
+  model (unknown → all true). Set at start-up from `Panel::model()` (host: `CINDRO3_DEVICE`, e.g.
+  "PaperWhite 4"); `pane.h` hides missing controls (`paneSlidersShown`, `paneTilesShown`, tiles keep
+  their `PaneTile` ids), `paneBottom()` takes it, and `Frontlight::setHardware` /
+  `Radios::setHasBluetooth` skip lipc writes. Host runs print `pane: N sliders, M tiles` while the
+  pane is open.
 - `scale.h` — `P(designPx)` scales design pixels (AvesO3's 235 dpi) to the real screen dpi. Interface
   fonts use `UiFonts::textScale()` (default 2.0, set by Interface text size); the **reader must NOT** inherit it —
   it uses its own point sizes (`readerSizePt`, `kTextSizes`).
@@ -99,12 +114,12 @@ Persistence rule: anything the user can change must survive restart/reinstall, s
 
 ## Build / test / install (`kindle/build.sh`)
 
-- Toolchain: **Zig** cross-compiles ARM (`arm-linux-gnueabihf`); **libmtp** installs over USB;
+- Toolchain: **Zig** cross-compiles ARM (`arm-linux-gnueabihf.2.17 -mcpu=cortex_a9`); **libmtp** installs over USB;
   **FreeInk SDK** bundled in `kindle/third_party/freeink-sdk` (`FREEINK_SDK` env overrides); **FBInk** source
   in `kindle/third_party/FBInk` (git-cloned, not committed — see `kindle/README.md`).
   `kindle/third_party/stb/stb_truetype.h` is vendored so the build doesn't depend on the SDK copy.
 - `./build.sh test` — builds host binary + unit tests and runs them: `test_reader`, `test_gesture`,
-  `test_bookmarks`, `test_pins`, `test_outline`, plus host **script** runs (`tests/*_script.txt`, incl.
+  `test_bookmarks`, `test_pins`, `test_outline`, `test_touch`, plus host **script** runs (`tests/*_script.txt`, incl.
   `bookmarks_script`, `delete_script`, `power_script`) driving the file
   panel and asserting on logged output / dumped PGMs.
 - `./build.sh host|kindle|package|install`. `install` builds the `.kpkg` and pushes it + test books
@@ -261,6 +276,39 @@ Persistence rule: anything the user can change must survive restart/reinstall, s
 - **Exit path:** `showClosing()` draws "Closing the book..." with a fast refresh before anything else;
   `~KindleInput` SIGKILLs the lipc listeners (SIGTERM + waitpid could stall); `launch.sh` restores
   awesome/pillow and starts the home booklet first and logs each step with `/proc/uptime`.
+- **Build for the Cortex-A9, never the A7** (0.32.1): the PW4 and Kindle 2019 have an A9 (no
+  hardware divide, VFPv3 only); A7 code dies there with SIGILL. `check_kindle_cpu` in `build.sh`
+  fails the build on `sdiv`/`udiv`/`vfma` (needs Homebrew `llvm-objdump`). FBInk's static library is
+  rebuilt when the target changes (`out/fbink-target.txt`); the book C objects live in
+  `out/obj-kindle-a9`. The whole matrix of Kindle hardware is in `docs/DEVICES.md`: keep it current.
+- **Launcher (`package/launch.sh`, 0.32.1):** logs the firmware (`/etc/prettyversion.txt`) and
+  kernel; on soft-float firmware (no `/lib/ld-linux-armhf.so.3`) it says so with `eips` and exits
+  *before* touching pillow/awesome; stops the 5.17+ `statusbar` job (if `/etc/upstart/statusbar.conf`)
+  and starts it in `restore()`; a non-zero exit code puts an `eips` message on screen for 5 s
+  (lines under 40 characters, for 600 px screens). Don't use `awk` in launch scripts (KOReader saw
+  it segfault on a Kindle 2024 at 5.20.2).
+- **Start-up log (0.32.1):** on the Kindle, `main()` logs `Panel::describe()` (FBInk's device name,
+  id, platform, size, bpp, stride, rotation, touch quirks), `MemTotal`, and `start: <step> (N ms)`
+  before fonts, reader, light and radios, first screen, touch, power listeners, the black flash and
+  the first frame shown. During `fbink_init` FBInk writes to the Kindle's syslog (`to_syslog`), not
+  our log: its unknown-device `WARN` quotes the first 6 characters of the serial and ignores
+  `is_quiet`. Failed refreshes are logged (first five). Never log the serial number (`/proc/usid`).
+- **Book records and updated files (0.32.1):** `DATA/books/<id>.cfg` holds `source=` (the file path),
+  written by reading *and* by `loadCover`. Find records by content with `recordsWhere` /
+  `recordsOf`; `removeRecord` also drops `DATA/cache/<id>/`. `adoptRecordOfUpdatedBook` (in
+  `openBook`) moves the newest old record of the same path to the new id if title *or* author
+  matches; records with bookmarks are never deleted there. `wipeBook` erases every record of the
+  path plus source-less (pre-0.32.1) cover records matching any known title+author.
+  `GlobalBookmark::record` is the cfg a listed bookmark lives in: delete through it, not
+  `bookProgressPath`. `SettingsFile::set` turns line breaks into spaces; `erase()` exists.
+- **Build check details:** `build_kindle` links `out/cindro3-unstripped`, runs `check_kindle_cpu` on
+  it (`llvm-objdump --mattr=+hwdiv-arm,+hwdiv,+vfp4`, so divides decode even in an A9-labelled ELF;
+  mapping symbols keep data out), then `llvm-strip`s to `out/cindro3`. Zig's objcopy can't strip
+  ARM ("unimplemented"). Without Homebrew llvm it links with `-s` and skips the check.
+- **KOReader is a reference, not a source:** its Kindle code (AGPL-3.0) documents device behaviour
+  (touch protocols, launcher hand-over, light ranges, Special Offers); write our own code from what
+  it shows, and credit it in `docs/DEVICES.md` / README. If its code is ever really needed, say so in
+  the docs.
 - **Long-press stillness** is looser than FreeInk's (59 design px vs 28) because Kindle fingertips drift;
   see `GestureThresholds::forDpi`.
 
@@ -289,10 +337,22 @@ real screen width/height) — the goal is to morph/fill on every Kindle without 
 
 ## Current state & roadmap
 
-0.32.0 (manifest): the AO3 Library and its indexer, Dashboard, End of Book, the reader (EPUB/TXT,
+0.32.2 (manifest): the AO3 Library and its indexer, Dashboard, End of Book, the reader (EPUB/TXT,
 contents, footnotes, Go to %, bookmarks, text settings, orientation, auto turn, status bar), PIN
 Lock, the pull-down pane, private sleep with the pixel-art wake scene, pixel-art icons and buttons,
 Pixelify Sans, and the built-in User Manual. Send to AvesO3 is planned, not built (see README).
+
+**Releases:** 0.32.2 was published on 2026-12-31 (with 0.32.1, which never went out on its own).
+Still open: ask the PW5 tester (2021 Paperwhite 5, firmware 5.16.7: "a flash, then a white screen" on
+0.32.0) for `cindro3.log` from 0.32.2; the `start:` lines and any `screen: refresh ... failed` say
+where it stops (`docs/DEVICES.md` → "The Paperwhite 5 report"). Never write that a model works
+unless someone has seen it work: only the Paperwhite 2024 is tested, the rest "should work".
+
+**Publishing to GitHub:** GitHub's `main` has its own short history, one commit per release, made in a
+separate clone beside this repo (`../CindrO3-github`) with the account's GitHub noreply address. The
+working repo's history is separate and stays local: never push its branches there. To publish: merge to
+`main` here, `./build.sh kpm`, commit, copy the tree over with `git archive main`, check that both
+`main^{tree}` hashes match, then commit and push from the clone.
 
 **The prioritised to-do list lives in `ROADMAP.md` → "What's left"** (device checks, then reader,
 privacy, AO3 features, formats, looks, known issues). Keep it current rather than duplicating it

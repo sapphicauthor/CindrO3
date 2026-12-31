@@ -4,6 +4,90 @@ Every change to the project, newest first. The native app's version is in
 `kindle/package/manifest.json`. Older entries also cover the KOReader plugin (its own "Plugin"
 versions), which is no longer part of the project; they're kept as history.
 
+## 2026-12-31
+
+### 0.32.2 published, and which Kindles it's for
+
+- **0.32.1 and 0.32.2 are out together** on GitHub and in the KPM repository (`;kpm update`, then
+  `;kpm upgrade`). The app is the same as the 0.32.2 below.
+- **Docs:** the README, HOWTO, roadmap and `docs/DEVICES.md` now say, model by model, where CindrO3 is
+  tested (only the Paperwhite 2024, the one Kindle its creator has), where it should work (Paperwhite
+  2018, Kindle 2019/2022/2024, Oasis 2019, Scribe, Colorsoft), where there's an open problem
+  (Paperwhite 2021) and where it can't run.
+- **Corrected:** the Oasis 2 (2017) was listed as supported. Its firmware stops at 5.16.2.1.1, so
+  CindrO3 can't start on it.
+
+## 2026-12-20
+
+### Native app 0.32.2: the pane matches the Kindle
+
+- **Only the controls your Kindle has:** the pull-down pane shows Warmth only on Kindles with a warm
+  light (Paperwhite 5 and 6, Oasis 3, Scribe, Colorsoft), so the Paperwhite 2018 and the Kindle
+  2019/2022/2024 no longer show a slider that does nothing. Kindles without a light
+  (2014, 2016) lose Brightness and the Backlight tile, and Kindles without Bluetooth its tile; the
+  card gets shorter to match. The model comes from FBInk (`src/hardware.h`); a model it doesn't
+  know shows everything, as before. The light and radios no longer send settings for parts that
+  aren't there.
+- **Tests:** the simulator can pretend to be a model (`CINDRO3_DEVICE`, e.g. "PaperWhite 4"), and
+  the suite checks the pane for an unknown model, the Paperwhite 2018 and the Kindle 2014.
+
+### Native app 0.32.1: more Kindles, and logs that say why
+
+A Paperwhite 5 (2021) owner saw a flash and then a white screen. Without a PW5 to test on, this
+release fixes what research showed was broken on other Kindles, and makes the next report explain
+itself. The hardware research is in [`docs/DEVICES.md`](docs/DEVICES.md). KOReader's Kindle support
+was the reference for how each model behaves; no KOReader code is used.
+
+- **Paperwhite 4 (2018) and Kindle (2019):** the app was built for the Cortex-A7, and these Kindles
+  have a Cortex-A9, which lacks the A7's hardware divide. The program held 155 such instructions, so
+  it would have crashed there ("Illegal instruction"). It's now built for the A9, which every later
+  Kindle also runs, and `build.sh` fails if one of those instructions ever creeps back in.
+- **Kindle (2019) touchscreen:** its panel never reports a finger lifting the usual way (only "no
+  finger on the panel"), so no tap would ever have registered. Touch events now go through a small
+  decoder (`src/touch_decoder.h`) that understands all three ways Kindle panels report touches, with
+  unit tests (`tests/test_touch.cpp`). If a Kindle has both a pen and a touchscreen, the
+  touchscreen is chosen.
+- **The log says what happened:** the screen hardware as FBInk sees it (model, platform, size,
+  pixel format), the firmware version, memory, every input device, and a line before each start-up
+  step, so a Kindle that shows nothing shows where it stopped. Refreshes the screen driver refuses
+  are logged too. Never the serial number.
+- **The launcher explains itself:** on firmware older than 5.16.3 (which can't run CindrO3), it
+  says so on the screen and changes nothing. If CindrO3 stops on its own, a message on the screen
+  says so and points to the log, instead of a silent flash.
+- **Firmware 5.17 and newer:** the status bar, which there runs as a job of its own, is paused while
+  CindrO3 runs and started again afterwards, so it can't draw over the app.
+- **Docs:** "firmware 5.16 or newer" is now "5.16.3 or newer" everywhere (5.16.3 was the first
+  hard-float release). `docs/DEVICES.md` covers every touch Paperwhite and touch base Kindle.
+
+Bugs found by reviewing the whole app, fixed (with tests where a computer can test them):
+
+- **Updated fics keep their place:** a fic re-downloaded with new chapters (same file, bigger) used
+  to start again from the beginning, without its bookmarks, because a book's id includes its size.
+  Opening it now carries the old record over, if the title or author matches (a different fic saved
+  under a deleted one's file name doesn't inherit it); records that hold bookmarks are never thrown
+  away. Deleting a book now also erases its older versions' records and caches, and cover records
+  from before this release (privacy).
+- **Deleting a book** erases its kept AO3 marks and `failures.log` lines even when it isn't in the
+  current AO3 Library (another AO3 folder, say). Books deleted over USB lose their cached pages too.
+- **Home > Bookmarks:** deleting a bookmark of an updated book removed nothing and added a copy.
+- **Reader:** turning back from the first page of a book whose cover page lays out to nothing, or
+  forward into a chapter that fails to lay out, left a blank page; at the end of a book with empty
+  last chapters, turning on jumped to the start of the chapter. All stay put now.
+- **Covers and pictures:** pure white was drawn with a dot in every 4 x 4 block (dither off by one).
+  A cover the renderer can't draw is remembered, instead of decoded again at every start.
+- **AO3 Library:** Reindex Book no longer ends an indexing pass left part-done. A book whose
+  `encryption.xml` can't be read is no longer called DRM without the engine's second look. A
+  FanFicFare "Status: Incomplete" no longer counts as complete. `Story.Txt` / `Book.Epub` (mixed-case
+  extensions) open and show covers.
+- **Settings files:** a value with a line break (a chapter title over two lines) is kept whole.
+- **Privacy:** FBInk's start-up messages go to the Kindle's system log, not `cindro3.log`: on a Kindle
+  it doesn't know, its warning quotes the start of the serial number (true since FBInk was added).
+- **Touch:** after the kernel drops touch events (a busy moment), the app reads the panel's real
+  state instead of inventing a lift; slotless panels lift the right finger.
+- **Build:** the Cortex-A9 check now decodes divide instructions even in an A9-labelled program
+  and checks the unstripped program (so data isn't mistaken for code); `llvm-strip` strips it.
+- **Launcher:** a shutdown signal no longer shows "CindrO3 stopped" over the restored home screen.
+
 ## 2026-11-28
 
 ### Native app 0.32.0: the first public release

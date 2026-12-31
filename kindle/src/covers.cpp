@@ -81,6 +81,14 @@ std::string bookIdFor(const std::string& path) {
   return id;
 }
 
+std::string fileExtension(const std::string& path) {
+  const size_t dot = path.rfind('.'), slash = path.rfind('/');
+  if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) return "";
+  std::string ext = path.substr(dot + 1);
+  for (char& c : ext) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+  return ext;
+}
+
 bool loadCover(const std::string& bookPath, const std::string& dataDir, uint16_t maxWidth, uint16_t height,
                Cover* out) {
   const std::string id = bookIdFor(bookPath);
@@ -96,8 +104,7 @@ bool loadCover(const std::string& bookPath, const std::string& dataDir, uint16_t
   if (meta.get("no_cover") == "1") return false;  // looked before: there isn't one
 
   // Open the book's index (built and saved the first time, and shared with the reader).
-  const std::string ext = bookPath.substr(bookPath.rfind('.') + 1);
-  if (ext != "epub" && ext != "EPUB") return false;
+  if (fileExtension(bookPath) != "epub") return false;
   FileBookSource source;
   if (!source.open(bookPath)) return false;
   FolderCacheStorage cache;
@@ -123,6 +130,7 @@ bool loadCover(const std::string& bookPath, const std::string& dataDir, uint16_t
   out->author = author && author[0] ? author : out->author;
   meta.set("title", out->title);
   meta.set("author", out->author);
+  meta.set("source", bookPath);  // whose record this is, so deleting the book finds it (main.cpp)
 
   fb::ZipEntry entry{};
   fb::ImageInfo image;
@@ -147,7 +155,19 @@ bool loadCover(const std::string& bookPath, const std::string& dataDir, uint16_t
   fb::PageImage placed{"cover", 0, 0, out->width, out->height};
   RowSink sink{out};
   scratch.reset();
-  if (fb::ImageRenderer::render(source, zip, placed, scratch, takeRow, &sink) != fb::BookStatus::Ok) return false;
+  const fb::BookStatus drawn = fb::ImageRenderer::render(source, zip, placed, scratch, takeRow, &sink);
+  if (drawn != fb::BookStatus::Ok) {
+    // A picture the renderer can't draw won't draw next time either: remember that, so the book
+    // isn't opened and decoded again at every start. Only for failures that last (memory or a read
+    // failing while the Kindle is busy can pass).
+    if (drawn == fb::BookStatus::Unsupported || drawn == fb::BookStatus::ParseError ||
+        drawn == fb::BookStatus::NotFound) {
+      meta.set("no_cover", "1");
+      makeFolders(dataDir + "/books");
+      meta.save(info);
+    }
+    return false;
+  }
   writePgm(folder + name, *out);
   makeFolders(dataDir + "/books");
   meta.save(info);
@@ -165,7 +185,8 @@ void drawGray(uint8_t* buffer, int bufferWidth, int bufferHeight, int rowBytes, 
     for (int col = 0; col < cover.width; ++col) {
       const int sx = x + col;
       if (sx < 0 || sx >= bufferWidth) continue;
-      const bool white = gray[col] * 16 / 256 > bayer[sy & 3][sx & 3];
+      // Thresholds 8, 24 .. 248: pure white (255) is always white and pure black (0) always black.
+      const bool white = gray[col] > bayer[sy & 3][sx & 3] * 16 + 8;
       const uint8_t bit = static_cast<uint8_t>(0x80 >> (sx & 7));
       if (white) line[sx >> 3] |= bit;
       else line[sx >> 3] &= static_cast<uint8_t>(~bit);

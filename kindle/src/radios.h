@@ -39,10 +39,17 @@ class Radios {
     if (!real_) return;
     const int allowed = readInt("com.lab126.cmd", "wirelessEnable", 1);
     const int wifi = readInt("com.lab126.wifid", "enable", 0);
-    const int bt = readInt("com.lab126.btfd", "BTstate", 0);
+    const int bt = hasBluetooth_ ? readInt("com.lab126.btfd", "BTstate", 0) : 0;
     std::fprintf(stderr, "radios: wirelessEnable=%d wifid.enable=%d btfd.BTstate=%d\n", allowed, wifi, bt);
     wifi_ = allowed != 0 && wifi != 0;
     bluetooth_ = allowed != 0 && bt == 1;
+  }
+
+  // This Kindle has no Bluetooth (hardware.h): never ask btfd anything, and Airplane Mode is just
+  // Wi-Fi off.
+  void setHasBluetooth(bool has) {
+    hasBluetooth_ = has;
+    if (!has) bluetooth_ = false;
   }
 
   void setWifi(bool on) { apply(on, bluetooth_); }
@@ -56,7 +63,7 @@ class Radios {
     if (airplane()) {
       // Both off: the Kindle's Airplane Mode (which switches every radio off).
       set("com.lab126.wifid", "enable", "0", false);
-      set("com.lab126.btfd", "BTenable", "0:1", true);
+      if (hasBluetooth_) set("com.lab126.btfd", "BTenable", "0:1", true);
       set("com.lab126.cmd", "wirelessEnable", "0", false);
       std::fprintf(stderr, "radios: Airplane Mode on\n");
       return;
@@ -66,7 +73,7 @@ class Radios {
       std::fprintf(stderr, "radios: Airplane Mode off\n");
     }
     set("com.lab126.wifid", "enable", wifi_ ? "1" : "0", false);
-    set("com.lab126.btfd", "BTenable", bluetooth_ ? "1:1" : "0:1", true);
+    if (hasBluetooth_) set("com.lab126.btfd", "BTenable", bluetooth_ ? "1:1" : "0:1", true);
   }
 
   int readInt(const char* service, const char* prop, int fallback) {
@@ -103,6 +110,7 @@ class Radios {
   bool real_;
   bool wifi_ = true;  // on a computer: Wi-Fi on, Bluetooth off
   bool bluetooth_ = false;
+  bool hasBluetooth_ = true;
 };
 
 }  // namespace cindro3

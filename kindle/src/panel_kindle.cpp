@@ -8,6 +8,7 @@ extern "C" {
 
 #include <unistd.h>
 
+#include <cstdio>
 #include <cstring>
 
 namespace cindro3 {
@@ -22,11 +23,18 @@ class KindlePanel final : public Panel {
       return false;
     }
     std::memset(&cfg_, 0, sizeof(cfg_));
+    // While FBInk starts, its messages go to the Kindle's system log, not cindro3.log: on a Kindle it
+    // doesn't know, its warning quotes the start of the serial number (and its warnings ignore
+    // is_quiet). describe() logs what FBInk found instead. After that, its warnings (a refused
+    // refresh, say) come to cindro3.log again; none of them name the device.
     cfg_.is_quiet = true;
+    cfg_.to_syslog = true;
     if (fbink_init(fd_, &cfg_) < 0) {
       *error = "fbink_init failed";
       return false;
     }
+    cfg_.to_syslog = false;
+    fbink_update_verbosity(&cfg_);
     fbink_get_state(&cfg_, &state_);
     // Black-and-white Kindles use 8-bit gray; colour ones (Colorsoft) may use 16, 24 or 32-bit pixels.
     if (state_.bpp != 8 && state_.bpp != 16 && state_.bpp != 24 && state_.bpp != 32) {
@@ -85,10 +93,33 @@ class KindlePanel final : public Panel {
       cfg.wfm_mode = WFM_AUTO;
       cfg.is_flashing = false;
     }
-    fbink_refresh(fd_, 0, 0, 0, 0, &cfg);  // 0,0,0,0 = the whole screen
+    // 0,0,0,0 = the whole screen. A refresh the driver turns down leaves the screen unchanged, so the
+    // first few failures go into the log (a flash and then nothing on a new Kindle would be this).
+    const int rv = fbink_refresh(fd_, 0, 0, 0, 0, &cfg);
+    ++refreshes_;
+    if (rv < 0 && failedRefreshes_++ < 5) {
+      std::fprintf(stderr, "screen: refresh %d (%s) failed: %d\n", refreshes_,
+                   refresh == Refresh::Full ? "full" : "fast", rv);
+    }
+  }
+
+  std::string model() const override { return state_.device_name; }
+
+  std::string describe() const override {
+    char line[512];
+    std::snprintf(line, sizeof(line),
+                  "Kindle %s (%s, %s, id %u)%s: screen %ux%u (view %ux%u) at %u dpi, %u bpp, stride %u, "
+                  "rotation %u%s, touch swap %d mirror x %d y %d",
+                  state_.device_name, state_.device_codename, state_.device_platform,
+                  static_cast<unsigned>(state_.device_id), state_.is_mtk ? " MediaTek" : "", state_.screen_width,
+                  state_.screen_height, state_.view_width, state_.view_height, state_.screen_dpi, state_.bpp,
+                  state_.scanline_stride, state_.current_rota, state_.inverted_grayscale ? ", inverted gray" : "",
+                  state_.touch_swap_axes, state_.touch_mirror_x, state_.touch_mirror_y);
+    return line;
   }
 
  private:
+  int refreshes_ = 0, failedRefreshes_ = 0;
   int fd_ = -1;
   FBInkConfig cfg_{};
   FBInkState state_{};

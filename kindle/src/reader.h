@@ -159,6 +159,7 @@ class Reader {
   std::vector<uint8_t> indentSheetMemory_;
   freeink::book::CssStylesheet indentSheet_;  // the "Indented" paragraph style (see PageStyle::bookStyle)
   bool loadChapter(int chapter);
+  void returnTo(int chapter, int page);
   bool buildChapter(int chapter, const char* cacheName, uint32_t hash);
   freeink::book::LayoutParams layoutParams() const;
   int chapterCount() const;

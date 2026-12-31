@@ -27,6 +27,12 @@ class Panel {
   // Copies the 1-bit buffer to the screen and refreshes it.
   virtual void present(Refresh refresh) = 0;
 
+  // One line about the screen hardware for the log (model, platform, size, pixel format): how a log
+  // from a Kindle we've never seen says what it ran on. Never anything that identifies the owner.
+  virtual std::string describe() const { return std::string(); }
+  // FBInk's name for the Kindle model ("PaperWhite 5", ...; hardware.h), "" when unknown.
+  virtual std::string model() const { return std::string(); }
+
   // Night mode: show everything inverted (white text on black). Applied when presenting, so the
   // drawing code never needs to know.
   void setInverted(bool inverted) { inverted_ = inverted; }

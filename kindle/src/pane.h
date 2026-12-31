@@ -15,11 +15,15 @@
 // TO ADD A TILE: add an id to PaneTile, add it to kPaneTiles, and give it a label, a state and an
 // action in paneTileLabel(), paneTileChecked() and the switch in main.cpp's handlePaneTile().
 // The grid grows by itself (two columns), and so does the card.
+//
+// Only what this Kindle has is shown (hardware.h): no Warmth slider without a warm light, no
+// Brightness slider or Backlight tile without a light, no Bluetooth tile without Bluetooth.
 #pragma once
 
 #include <FreeInkApp.h>
 
 #include "frontlight.h"
+#include "hardware.h"
 #include "radios.h"
 #include "settings.h"
 #include "scale.h"
@@ -45,6 +49,22 @@ enum PaneTile : int16_t {  // stable ids: they are the tiles' action values
 constexpr PaneTile kPaneTiles[] = {TileWifi, TileBluetooth, TileNightMode, TileBacklight};
 constexpr int kPaneTileCount = static_cast<int>(sizeof(kPaneTiles) / sizeof(kPaneTiles[0]));
 constexpr int kPaneMaxTiles = 8;
+
+// Whether this Kindle has what a tile controls.
+inline bool paneTileShown(PaneTile tile, const Hardware& hw) {
+  switch (tile) {
+    case TileBluetooth: return hw.bluetooth;
+    case TileBacklight: return hw.frontlight;
+    default: return true;
+  }
+}
+inline int paneTilesShown(const Hardware& hw) {
+  int n = 0;
+  for (PaneTile tile : kPaneTiles) n += paneTileShown(tile, hw) ? 1 : 0;
+  return n;
+}
+// Brightness and Warmth slider rows: as many as there are lights to set.
+inline int paneSlidersShown(const Hardware& hw) { return (hw.frontlight ? 1 : 0) + (hw.warmth ? 1 : 0); }
 
 // AvesO3's panel geometry (FrontlightPanelActivity.cpp), in design pixels; P() scales it to the
 // screen (see scale.h). Tiles and sliders also grow to fit the text (textLines()).
@@ -123,12 +143,13 @@ inline int batteryPercent() {
 }
 
 // How tall the card is, mirroring FrontlightPanelActivity::computePanelBottom().
-inline int16_t paneBottom(const ui::ThemeTokens& t, int16_t smallLineHeight) {
+inline int16_t paneBottom(const ui::ThemeTokens& t, int16_t smallLineHeight, const Hardware& hw) {
   int y = t.spaceMd + smallLineHeight + t.spaceMd;  // status band
-  // Two slider rows: caption + gap + control + gap, then one more gap after each.
-  y += 2 * (smallLineHeight + t.spaceMd + paneSliderHeight() + 2 * t.spaceMd);
+  // The slider rows: caption + gap + control + gap, then one more gap after each.
+  y += paneSlidersShown(hw) * (smallLineHeight + t.spaceMd + paneSliderHeight() + 2 * t.spaceMd);
   y += t.spaceSm;
-  y += ui::tileGridHeight(kPaneTileCount, kPaneColumns, paneTileHeight(), paneTileGap()) + t.spaceSm;
+  y += ui::tileGridHeight(static_cast<uint16_t>(paneTilesShown(hw)), kPaneColumns, paneTileHeight(), paneTileGap()) +
+       t.spaceSm;
   y += t.spaceLg + paneGrabberHeight() + t.spaceLg + t.spaceMd;  // the grabber band
   return static_cast<int16_t>(y);
 }
@@ -136,7 +157,7 @@ inline int16_t paneBottom(const ui::ThemeTokens& t, int16_t smallLineHeight) {
 // Draws the pane. `bottom` comes from paneBottom(); `tileAction` is the tiles' shared action.
 template <typename ScreenType>
 void buildPane(ScreenType& screen, const PaneSettings& settings, const Frontlight& light, const Radios& radios,
-               int16_t bottom, const PaneActions& actions) {
+               const Hardware& hw, int16_t bottom, const PaneActions& actions) {
   const ui::ThemeTokens& theme = screen.theme();
   ui::SheetProps sheet;
   sheet.grabberHeight = paneGrabberHeight();
@@ -170,22 +191,26 @@ void buildPane(ScreenType& screen, const PaneSettings& settings, const Frontligh
     screen.target().text(band, "Airplane Mode", middle);
   }
 
-  // Brightness and warmth, as on AvesO3.
-  paneSlider(screen, "Brightness", light.brightness(), actions.brightness, actions.brightnessStep);
-  paneSlider(screen, "Warmth", light.warmth(), actions.warmth, actions.warmthStep);
+  // Brightness and warmth, as on AvesO3 (each only if this Kindle has that light).
+  if (hw.frontlight) paneSlider(screen, "Brightness", light.brightness(), actions.brightness, actions.brightnessStep);
+  if (hw.warmth) paneSlider(screen, "Warmth", light.warmth(), actions.warmth, actions.warmthStep);
   screen.spacer(theme.spaceSm);
 
   // The tiles. Item storage is static: FreeInkUI draws immediately, but keeps no pointers afterwards.
+  // Each keeps its PaneTile id as its value, so a hidden tile doesn't shift the others' actions.
   static ui::TileGridItem items[kPaneMaxTiles];
-  for (int i = 0; i < kPaneTileCount; ++i) {
-    items[i] = ui::TileGridItem{};
-    items[i].label = paneTileLabel(kPaneTiles[i], settings, light, radios);
-    items[i].value = kPaneTiles[i];
-    items[i].state = paneTileChecked(kPaneTiles[i], settings, light, radios) ? ui::StateChecked : ui::StateNormal;
+  int count = 0;
+  for (PaneTile tile : kPaneTiles) {
+    if (!paneTileShown(tile, hw)) continue;
+    items[count] = ui::TileGridItem{};
+    items[count].label = paneTileLabel(tile, settings, light, radios);
+    items[count].value = tile;
+    items[count].state = paneTileChecked(tile, settings, light, radios) ? ui::StateChecked : ui::StateNormal;
+    ++count;
   }
   ui::TileGridProps grid;
   grid.items = items;
-  grid.count = static_cast<uint16_t>(kPaneTileCount);
+  grid.count = static_cast<uint16_t>(count);
   grid.action = actions.tile;
   grid.columns = kPaneColumns;
   grid.tileHeight = paneTileHeight();
